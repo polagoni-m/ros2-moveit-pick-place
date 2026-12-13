@@ -14,10 +14,9 @@ import threading
 import time
 
 import numpy as np
-from PIL import Image as PILImage, ImageDraw
+from PIL import Image as PILImage, ImageDraw, ImageFont
 from pnp_eval import scene as sc
 from pnp_eval.run_eval import Evaluator
-from pnp_interfaces.msg import PickAttempt
 from pnp_interfaces.srv import RunTask
 import rclpy
 from rclpy.executors import MultiThreadedExecutor
@@ -39,23 +38,25 @@ def main():
                                     'config', 'objects.yaml')
 
     rclpy.init()
-    node = Evaluator(sc.load_cell(args.objects))
+    cell = sc.load_cell(args.objects)
+    node = Evaluator(cell)
     frames, recording = [], threading.Event()
-    status = {'text': '-'}
+
+    def progress():
+        # Ground truth from Gazebo (the evaluator's PosePublisher subscription), not the task.
+        gt = node.snapshot()
+        done = sum(sc.classify_final(k, gt[k], cell) == 'correct_bin'
+                   for k in cell['objects'] if k in gt)
+        return f'in correct bin (Gazebo ground truth): {done}/{len(cell["objects"])}'
 
     def on_image(msg):
         if not recording.is_set():
             return
         arr = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)[:, :msg.width * 3]
         frames.append((msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9,
-                       arr.reshape(msg.height, msg.width, 3).copy(), status['text']))
-
-    def on_attempt(msg):
-        status['text'] = f"{msg.target_id}: {'placed' if msg.success else msg.failure_stage}"
+                       arr.reshape(msg.height, msg.width, 3).copy(), progress()))
 
     node.create_subscription(Image, '/demo_camera', on_image, 5, callback_group=node.group)
-    node.create_subscription(PickAttempt, '/pnp/pick_attempts', on_attempt, 10,
-                             callback_group=node.group)
     ex = MultiThreadedExecutor(num_threads=4)
     ex.add_node(node)
     threading.Thread(target=ex.spin, daemon=True).start()
@@ -75,16 +76,17 @@ def main():
     sim0 = frames[0][0]
     period = (frames[-1][0] - sim0) / max(1, len(frames) - 1)
     imgs = []
+    font = ImageFont.load_default(size=12)
     for stamp, arr, text in frames:
         im = PILImage.fromarray(arr)
         h = int(im.height * args.width / im.width)
         im = im.resize((args.width, h), PILImage.LANCZOS)
         d = ImageDraw.Draw(im)
         d.rectangle([0, 0, args.width, 16], fill=(0, 0, 0))
-        d.text((4, 2), f'Gazebo sim  t={stamp - sim0:5.1f} s  ({args.speedup:.0f}x)  '
-               f'seed {args.seed}, {args.mode}', fill=(255, 255, 255))
+        d.text((4, 1), f'Gazebo sim t = {stamp - sim0:5.1f} s ({args.speedup:.0f}x) | '
+               f'seed {args.seed} | {args.mode}', fill=(255, 255, 255), font=font)
         d.rectangle([0, h - 16, args.width, h], fill=(0, 0, 0))
-        d.text((4, h - 14), f'last cycle: {text}', fill=(255, 255, 255))
+        d.text((4, h - 15), text, fill=(255, 255, 255), font=font)
         imgs.append(im.convert('P', palette=PILImage.ADAPTIVE, colors=128))
     duration_ms = int(1000 * period / args.speedup)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
