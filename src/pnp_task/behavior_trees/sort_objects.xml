@@ -1,0 +1,52 @@
+<?xml version="1.0"?>
+<!--
+  Sort every object on the table into the bin of its colour.
+
+  SortObjects: detect -> select -> pick-and-place, repeated until SelectTarget finds
+  nothing pickable (or the attempt budget is used up). A failed PickAndPlace falls back
+  to RecoverAttempt, which closes the attempt record and makes the robot safe, and the
+  loop continues with a fresh detection.
+-->
+<root BTCPP_format="4" main_tree_to_execute="SortObjects">
+  <BehaviorTree ID="SortObjects">
+    <Sequence>
+      <OpenGripper width="0.08"/>
+      <MoveToNamed pose="observe"/>
+      <Inverter>
+        <KeepRunningUntilFailure>
+          <Sequence>
+            <RetryUntilSuccessful num_attempts="3">
+              <DetectObjects/>
+            </RetryUntilSuccessful>
+            <SelectTarget/>
+            <Fallback>
+              <SubTree ID="PickAndPlace"/>
+              <RecoverAttempt/>
+            </Fallback>
+            <ForceSuccess>
+              <MoveToNamed pose="observe"/>
+            </ForceSuccess>
+          </Sequence>
+        </KeepRunningUntilFailure>
+      </Inverter>
+    </Sequence>
+  </BehaviorTree>
+
+  <BehaviorTree ID="PickAndPlace">
+    <Sequence>
+      <UpdatePlanningScene/>
+      <ComputeGrasps/>
+      <MoveToPregrasp/>
+      <ApproachGrasp/>
+      <CloseGripper/>
+      <CheckGrasp/>
+      <AttachObject/>
+      <Retreat height="0.15"/>
+      <MoveToPlace/>
+      <LowerToPlace/>
+      <ReleaseObject/>
+      <Retreat height="0.10" required="false"/>
+      <FinishAttempt/>
+    </Sequence>
+  </BehaviorTree>
+</root>

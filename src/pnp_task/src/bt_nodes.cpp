@@ -1,0 +1,456 @@
+#include "pnp_task/bt_nodes.hpp"
+
+#include <chrono>
+#include <cmath>
+
+namespace pnp_task
+{
+
+namespace
+{
+double wallNow()
+{
+  using clock = std::chrono::steady_clock;
+  return std::chrono::duration<double>(clock::now().time_since_epoch()).count();
+}
+
+/// Common base: access to the interface/state and failure bookkeeping.
+class TaskNode : public BT::SyncActionNode
+{
+public:
+  TaskNode(const std::string & name, const BT::NodeConfig & cfg, TaskInterface * i, TaskState * s)
+  : BT::SyncActionNode(name, cfg), iface_(i), st_(s) {}
+
+  static BT::PortsList providedPorts() {return {};}
+
+protected:
+  BT::NodeStatus fail(const std::string & stage)
+  {
+    if (st_->in_attempt && st_->current.failure_stage.empty()) {
+      st_->current.failure_stage = stage;
+    }
+    return BT::NodeStatus::FAILURE;
+  }
+
+  bool timedOut() const
+  {
+    return st_->in_attempt &&
+           iface_->now() - st_->current.start_time > st_->config.attempt_timeout_s;
+  }
+
+  void account(const MotionResult & r)
+  {
+    if (st_->in_attempt) {
+      st_->current.planning_time_s += r.planning_time_s;
+      st_->current.planning_attempts += r.planning_attempts;
+    }
+  }
+
+  /// Guard used by every motion node.
+  bool checkTimeout(BT::NodeStatus * out)
+  {
+    if (timedOut()) {
+      *out = fail("timeout");
+      return true;
+    }
+    return false;
+  }
+
+  TaskInterface * iface_;
+  TaskState * st_;
+};
+
+class MoveToNamed : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  static BT::PortsList providedPorts() {return {BT::InputPort<std::string>("pose")};}
+  BT::NodeStatus tick() override
+  {
+    const auto pose = getInput<std::string>("pose");
+    if (!pose) {
+      throw BT::RuntimeError("MoveToNamed: missing port 'pose'");
+    }
+    const auto r = iface_->moveToNamed(pose.value());
+    account(r);
+    return r.success ? BT::NodeStatus::SUCCESS : fail("move_named");
+  }
+};
+
+class OpenGripper : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  static BT::PortsList providedPorts() {return {BT::InputPort<double>("width", 0.08, "")};}
+  BT::NodeStatus tick() override
+  {
+    const double w = getInput<double>("width").value_or(0.08);
+    return iface_->openGripper(w) ? BT::NodeStatus::SUCCESS : fail("gripper");
+  }
+};
+
+class DetectObjects : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    st_->last_detect_start = iface_->now();
+    st_->last_detect_start_wall = wallNow();
+    auto dets = iface_->detect(st_->config.use_ground_truth);
+    st_->last_perception_time = wallNow() - st_->last_detect_start_wall;
+    if (!dets) {
+      return BT::NodeStatus::FAILURE;
+    }
+    st_->detections = std::move(dets.value());
+    return BT::NodeStatus::SUCCESS;
+  }
+};
+
+class SelectTarget : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    const auto & c = st_->config;
+    const int done = static_cast<int>(st_->attempts.size());
+    if ((c.max_picks > 0 && done >= c.max_picks) || done >= c.max_total_attempts) {
+      return BT::NodeStatus::FAILURE;   // ends the sorting loop
+    }
+    const auto idx = selectTarget(st_->detections, st_->bins, st_->failures, c.selection);
+    if (!idx) {
+      return BT::NodeStatus::FAILURE;   // nothing (pickable) left: done
+    }
+    st_->target = st_->detections[*idx];
+    st_->current = AttemptRecord{};
+    st_->current.target = st_->target;
+    st_->current.bin = st_->target.color;
+    st_->current.start_time = st_->last_detect_start;
+    st_->current.start_wall = st_->last_detect_start_wall;
+    st_->current.perception_time_s = st_->last_perception_time;
+    st_->in_attempt = true;
+    return BT::NodeStatus::SUCCESS;
+  }
+};
+
+class UpdatePlanningScene : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    iface_->syncPlanningScene(st_->detections);
+    return BT::NodeStatus::SUCCESS;
+  }
+};
+
+class ComputeGrasps : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    std::vector<Detection> others;
+    for (const auto & d : st_->detections) {
+      if (d.id != st_->target.id) {
+        others.push_back(d);
+      }
+    }
+    int generated = 0;
+    st_->grasps = planGrasps(st_->target, others, st_->config.grasp, &generated);
+    st_->current.grasp_candidates = generated;
+    st_->current.feasible_grasps = static_cast<int>(st_->grasps.size());
+    return st_->grasps.empty() ? fail("grasp_generation") : BT::NodeStatus::SUCCESS;
+  }
+};
+
+class MoveToPregrasp : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    const auto & c = st_->config;
+    const size_t n = std::min<size_t>(st_->grasps.size(), static_cast<size_t>(c.max_grasps_to_try));
+    for (size_t i = 0; i < n; ++i) {
+      BT::NodeStatus s;
+      if (checkTimeout(&s)) {
+        return s;
+      }
+      const auto & g = st_->grasps[i];
+      ++st_->current.grasps_tried;
+      const auto r = iface_->moveToPose(pregraspPose(g, c.grasp.pregrasp_offset),
+          c.planning_attempts);
+      account(r);
+      if (r.success) {
+        st_->grasp = g;
+        st_->current.expected_grasp_width_m = g.width;
+        return BT::NodeStatus::SUCCESS;
+      }
+    }
+    return fail("plan_pregrasp");
+  }
+};
+
+class ApproachGrasp : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    BT::NodeStatus s;
+    if (checkTimeout(&s)) {
+      return s;
+    }
+    if (!iface_->openGripper(st_->grasp.open_width)) {
+      return fail("gripper");
+    }
+    // The fingers are about to surround the target: stop treating it as an obstacle.
+    iface_->removeCollisionObject(st_->target.id);
+    const auto r = iface_->moveCartesian(st_->grasp.tcp_pose);
+    account(r);
+    return r.success ? BT::NodeStatus::SUCCESS : fail("approach");
+  }
+};
+
+class CloseGripper : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    st_->current.measured_grasp_width_m = iface_->closeGripper();
+    return BT::NodeStatus::SUCCESS;
+  }
+};
+
+class CheckGrasp : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    const double w = st_->current.measured_grasp_width_m;
+    if (w < st_->config.empty_width) {
+      return fail("grasp_empty");
+    }
+    if (std::abs(w - st_->current.expected_grasp_width_m) > st_->config.width_tolerance) {
+      return fail("grasp_width");
+    }
+    return BT::NodeStatus::SUCCESS;
+  }
+};
+
+class AttachObject : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    if (st_->config.use_sim_attach) {
+      if (!iface_->simAttach(true)) {
+        return fail("attach");
+      }
+      st_->sim_attached = true;
+    }
+    iface_->attachInScene(st_->target);
+    st_->scene_attached = true;
+    return BT::NodeStatus::SUCCESS;
+  }
+};
+
+class Retreat : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  static BT::PortsList providedPorts()
+  {
+    return {BT::InputPort<double>("height", 0.15, ""),
+      BT::InputPort<bool>("required", true, "")};
+  }
+  BT::NodeStatus tick() override
+  {
+    const double h = getInput<double>("height").value_or(0.15);
+    const bool required = getInput<bool>("required").value_or(true);
+    BT::NodeStatus s;
+    if (required && checkTimeout(&s)) {
+      return s;
+    }
+    Eigen::Isometry3d T = iface_->currentTcpPose();
+    T.translation().z() += h;
+    const auto r = iface_->moveCartesian(T);
+    account(r);
+    if (r.success || !required) {
+      return BT::NodeStatus::SUCCESS;
+    }
+    return fail("retreat");
+  }
+};
+
+class MoveToPlace : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    const auto & c = st_->config;
+    const auto bin = st_->bins.binFor(st_->target.color);
+    const auto slot = st_->bins.nextSlot(st_->target.color);
+    if (!bin || !slot) {
+      return fail("plan_place");
+    }
+    // Keep the wrist rotation relative to the radial direction that the grasp used.
+    const double rel = wrapPi(st_->grasp.hand_yaw - preferredHandYaw(st_->target.position));
+    const double radial = std::atan2(slot->y(), slot->x());
+    for (double extra : {0.0, M_PI / 2.0, -M_PI / 2.0}) {
+      BT::NodeStatus s;
+      if (checkTimeout(&s)) {
+        return s;
+      }
+      const double yaw = wrapPi(radial + rel + extra);
+      const auto place = BinAssigner::placePose(*bin, *slot,
+          st_->grasp.tcp_pose.translation().z(), st_->target.bottom(), yaw);
+      Eigen::Isometry3d pre = place;
+      pre.translation().z() += c.preplace_height;
+      const auto r = iface_->moveToPose(pre, c.planning_attempts);
+      account(r);
+      if (r.success) {
+        st_->place_pose = place;
+        return BT::NodeStatus::SUCCESS;
+      }
+    }
+    return fail("plan_place");
+  }
+};
+
+class LowerToPlace : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    BT::NodeStatus s;
+    if (checkTimeout(&s)) {
+      return s;
+    }
+    const auto r = iface_->moveCartesian(st_->place_pose);
+    account(r);
+    return r.success ? BT::NodeStatus::SUCCESS : fail("place_lower");
+  }
+};
+
+class ReleaseObject : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    const bool opened = iface_->openGripper(st_->config.grasp.max_opening);
+    if (st_->sim_attached) {
+      iface_->simAttach(false);
+      st_->sim_attached = false;
+    }
+    if (st_->scene_attached) {
+      iface_->detachInScene(st_->target.id, true);
+      st_->scene_attached = false;
+    }
+    return opened ? BT::NodeStatus::SUCCESS : fail("gripper");
+  }
+};
+
+class FinishAttempt : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    auto & cur = st_->current;
+    cur.success = true;
+    cur.failure_stage.clear();
+    cur.cycle_time_s = iface_->now() - cur.start_time;
+    cur.cycle_wall_time_s = wallNow() - cur.start_wall;
+    st_->bins.markPlaced(st_->target.color);
+    st_->attempts.push_back(cur);
+    st_->in_attempt = false;
+    return BT::NodeStatus::SUCCESS;
+  }
+};
+
+/// Fallback branch after a failed PickAndPlace: close the record, make the robot safe.
+class RecoverAttempt : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    if (st_->in_attempt) {
+      auto & cur = st_->current;
+      cur.success = false;
+      if (cur.failure_stage.empty()) {
+        cur.failure_stage = "unknown";
+      }
+      cur.cycle_time_s = iface_->now() - cur.start_time;
+      cur.cycle_wall_time_s = wallNow() - cur.start_wall;
+      st_->attempts.push_back(cur);
+      st_->failures.push_back({st_->target.color, st_->target.position.head<2>()});
+      st_->in_attempt = false;
+    }
+    iface_->openGripper(st_->config.grasp.max_opening);
+    if (st_->sim_attached) {
+      iface_->simAttach(false);
+      st_->sim_attached = false;
+    }
+    if (st_->scene_attached) {
+      iface_->detachInScene(st_->target.id, true);
+      st_->scene_attached = false;
+    }
+    // Back off upwards if we are low over the table; the main loop then returns to the
+    // observe pose before detecting again.
+    Eigen::Isometry3d T = iface_->currentTcpPose();
+    if (T.translation().z() < 0.20) {
+      T.translation().z() += 0.10;
+      iface_->moveCartesian(T);
+    }
+    return BT::NodeStatus::SUCCESS;
+  }
+};
+
+template<typename T>
+void reg(BT::BehaviorTreeFactory & f, const char * id, TaskInterface * i, TaskState * s)
+{
+  f.registerNodeType<T>(id, i, s);
+}
+}  // namespace
+
+void registerNodes(BT::BehaviorTreeFactory & f, TaskInterface * i, TaskState * s)
+{
+  reg<MoveToNamed>(f, "MoveToNamed", i, s);
+  reg<OpenGripper>(f, "OpenGripper", i, s);
+  reg<DetectObjects>(f, "DetectObjects", i, s);
+  reg<SelectTarget>(f, "SelectTarget", i, s);
+  reg<UpdatePlanningScene>(f, "UpdatePlanningScene", i, s);
+  reg<ComputeGrasps>(f, "ComputeGrasps", i, s);
+  reg<MoveToPregrasp>(f, "MoveToPregrasp", i, s);
+  reg<ApproachGrasp>(f, "ApproachGrasp", i, s);
+  reg<CloseGripper>(f, "CloseGripper", i, s);
+  reg<CheckGrasp>(f, "CheckGrasp", i, s);
+  reg<AttachObject>(f, "AttachObject", i, s);
+  reg<Retreat>(f, "Retreat", i, s);
+  reg<MoveToPlace>(f, "MoveToPlace", i, s);
+  reg<LowerToPlace>(f, "LowerToPlace", i, s);
+  reg<ReleaseObject>(f, "ReleaseObject", i, s);
+  reg<FinishAttempt>(f, "FinishAttempt", i, s);
+  reg<RecoverAttempt>(f, "RecoverAttempt", i, s);
+}
+
+BT::NodeStatus runTree(const std::string & xml_text, TaskInterface * iface, TaskState * state)
+{
+  BT::BehaviorTreeFactory factory;
+  registerNodes(factory, iface, state);
+  factory.registerBehaviorTreeFromText(xml_text);
+  auto tree = factory.createTree("SortObjects");
+  return tree.tickWhileRunning(std::chrono::milliseconds(1));
+}
+
+}  // namespace pnp_task

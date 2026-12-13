@@ -1,0 +1,410 @@
+#include "moveit_task_interface.hpp"
+
+#include <moveit/robot_trajectory/robot_trajectory.hpp>
+#include <moveit/trajectory_processing/time_optimal_trajectory_generation.hpp>
+#include <shape_msgs/msg/solid_primitive.hpp>
+#include <tf2_eigen/tf2_eigen.hpp>
+
+#include <chrono>
+#include <thread>
+
+using namespace std::chrono_literals;
+
+namespace pnp_task
+{
+
+namespace
+{
+double wall()
+{
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+template<typename FutureT>
+bool waitFor(FutureT & f, double seconds)
+{
+  return f.wait_for(std::chrono::duration<double>(seconds)) == std::future_status::ready;
+}
+
+geometry_msgs::msg::Pose poseMsg(const Eigen::Isometry3d & T) {return tf2::toMsg(T);}
+
+shape_msgs::msg::SolidPrimitive primitiveFor(const Detection & d, double height)
+{
+  shape_msgs::msg::SolidPrimitive p;
+  if (d.shape == "cylinder") {
+    p.type = p.CYLINDER;
+    p.dimensions = {height, d.size.x() / 2.0};
+  } else {
+    p.type = p.BOX;
+    p.dimensions = {d.size.x(), d.size.y(), height};
+  }
+  return p;
+}
+
+moveit_msgs::msg::CollisionObject boxObject(
+  const std::string & id, const std::string & frame,
+  const std::vector<std::pair<Eigen::Vector3d, Eigen::Vector3d>> & boxes)  // (centre, size)
+{
+  moveit_msgs::msg::CollisionObject o;
+  o.id = id;
+  o.header.frame_id = frame;
+  o.pose.orientation.w = 1.0;
+  for (const auto & [c, s] : boxes) {
+    shape_msgs::msg::SolidPrimitive p;
+    p.type = p.BOX;
+    p.dimensions = {s.x(), s.y(), s.z()};
+    geometry_msgs::msg::Pose pose;
+    pose.position.x = c.x();
+    pose.position.y = c.y();
+    pose.position.z = c.z();
+    pose.orientation.w = 1.0;
+    o.primitives.push_back(p);
+    o.primitive_poses.push_back(pose);
+  }
+  o.operation = o.ADD;
+  return o;
+}
+}  // namespace
+
+MoveItTaskInterface::MoveItTaskInterface(const rclcpp::Node::SharedPtr & node, std::vector<Bin> bins)
+: node_(node), bins_(std::move(bins))
+{
+  auto get = [&](const std::string & name, double def) {
+      return node_->has_parameter(name) ? node_->get_parameter(name).as_double() : def;
+    };
+  velocity_scaling_ = get("velocity_scaling", velocity_scaling_);
+  acceleration_scaling_ = get("acceleration_scaling", acceleration_scaling_);
+  cartesian_velocity_scaling_ = get("cartesian_velocity_scaling", cartesian_velocity_scaling_);
+  cartesian_acceleration_scaling_ =
+    get("cartesian_acceleration_scaling", cartesian_acceleration_scaling_);
+  planning_time_ = get("planning_time", planning_time_);
+
+  cb_group_ = node_->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
+  tf_buffer_ = std::make_shared<tf2_ros::Buffer>(node_->get_clock());
+  tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_, node_, true);
+
+  scene_client_ = node_->create_client<moveit_msgs::srv::ApplyPlanningScene>(
+    "/apply_planning_scene", rclcpp::ServicesQoS(), cb_group_);
+  detect_client_ = node_->create_client<pnp_interfaces::srv::DetectObjects>(
+    "/pnp/detect_objects", rclcpp::ServicesQoS(), cb_group_);
+  attach_client_ = node_->create_client<pnp_interfaces::srv::SimAttach>(
+    "/pnp/sim/attach", rclcpp::ServicesQoS(), cb_group_);
+  hand_client_ = rclcpp_action::create_client<FJT>(
+    node_, "/panda_hand_controller/follow_joint_trajectory", cb_group_);
+
+  rclcpp::SubscriptionOptions sub_opts;
+  sub_opts.callback_group = cb_group_;
+  js_sub_ = node_->create_subscription<sensor_msgs::msg::JointState>(
+    "/joint_states", 20, [this](sensor_msgs::msg::JointState::ConstSharedPtr msg) {
+      std::lock_guard<std::mutex> lk(js_mutex_);
+      for (size_t i = 0; i < msg->name.size() && i < msg->position.size(); ++i) {
+        joint_pos_[msg->name[i]] = msg->position[i];
+      }
+    }, sub_opts);
+
+  arm_ = std::make_shared<moveit::planning_interface::MoveGroupInterface>(node_, "panda_arm");
+  arm_->setPoseReferenceFrame(world_frame_);
+  arm_->setEndEffectorLink(tcp_link_);
+  arm_->setPlanningPipelineId("ompl");
+  arm_->setPlannerId("RRTConnectkConfigDefault");
+  arm_->setPlanningTime(planning_time_);
+  arm_->setNumPlanningAttempts(1);
+  arm_->setMaxVelocityScalingFactor(velocity_scaling_);
+  arm_->setMaxAccelerationScalingFactor(acceleration_scaling_);
+  arm_->setGoalPositionTolerance(0.002);
+  arm_->setGoalOrientationTolerance(0.01);
+
+  scene_client_->wait_for_service(30s);
+  hand_client_->wait_for_action_server(30s);
+}
+
+double MoveItTaskInterface::now() {return node_->now().seconds();}
+
+std::optional<std::vector<Detection>> MoveItTaskInterface::detect(bool use_ground_truth)
+{
+  if (!detect_client_->wait_for_service(5s)) {
+    RCLCPP_ERROR(node_->get_logger(), "detect service unavailable");
+    return std::nullopt;
+  }
+  auto req = std::make_shared<pnp_interfaces::srv::DetectObjects::Request>();
+  req->use_ground_truth = use_ground_truth;
+  auto fut = detect_client_->async_send_request(req);
+  if (!waitFor(fut, 15.0)) {
+    RCLCPP_ERROR(node_->get_logger(), "detect service timed out");
+    return std::nullopt;
+  }
+  const auto res = fut.get();
+  if (!res->success) {
+    RCLCPP_WARN(node_->get_logger(), "detection failed: %s", res->message.c_str());
+    return std::nullopt;
+  }
+  std::vector<Detection> out;
+  for (const auto & o : res->detections.objects) {
+    Detection d;
+    d.id = o.id;
+    d.color = o.color;
+    d.shape = o.shape;
+    d.position = {o.pose.position.x, o.pose.position.y, o.pose.position.z};
+    const auto & q = o.pose.orientation;
+    d.yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+    d.size = {o.dimensions.x, o.dimensions.y, o.dimensions.z};
+    d.num_points = o.num_points;
+    d.confidence = o.confidence;
+    out.push_back(d);
+  }
+  RCLCPP_INFO(node_->get_logger(), "detected %zu objects (%s)", out.size(), res->message.c_str());
+  return out;
+}
+
+bool MoveItTaskInterface::applyScene(const moveit_msgs::msg::PlanningScene & scene)
+{
+  auto req = std::make_shared<moveit_msgs::srv::ApplyPlanningScene::Request>();
+  req->scene = scene;
+  req->scene.is_diff = true;
+  auto fut = scene_client_->async_send_request(req);
+  if (!waitFor(fut, 5.0)) {
+    RCLCPP_ERROR(node_->get_logger(), "apply_planning_scene timed out");
+    return false;
+  }
+  return fut.get()->success;
+}
+
+bool MoveItTaskInterface::addStaticScene()
+{
+  moveit_msgs::msg::PlanningScene scene;
+  // Table top 3 mm below z = 0 so the robot base (which sits on it) is not in contact.
+  scene.world.collision_objects.push_back(
+    boxObject("table", world_frame_, {{{0.25, 0.0, -0.023}, {1.2, 1.4, 0.04}}}));
+  for (const auto & b : bins_) {
+    const double s = b.inner_size + 0.02, h = b.wall_height, t = 0.01;
+    const Eigen::Vector3d c(b.center.x(), b.center.y(), 0.0);
+    const double off = b.inner_size / 2.0 + t / 2.0;
+    scene.world.collision_objects.push_back(boxObject("bin_" + b.color, world_frame_, {
+        {c + Eigen::Vector3d(0, 0, 0.005), {s, s, 0.01}},
+        {c + Eigen::Vector3d(off, 0, h / 2), {t, s, h}},
+        {c + Eigen::Vector3d(-off, 0, h / 2), {t, s, h}},
+        {c + Eigen::Vector3d(0, off, h / 2), {s, t, h}},
+        {c + Eigen::Vector3d(0, -off, h / 2), {s, t, h}}}));
+  }
+  return applyScene(scene);
+}
+
+void MoveItTaskInterface::syncPlanningScene(const std::vector<Detection> & detections)
+{
+  moveit_msgs::msg::PlanningScene scene;
+  for (const auto & id : scene_objects_) {
+    moveit_msgs::msg::CollisionObject rm;
+    rm.id = id;
+    rm.header.frame_id = world_frame_;
+    rm.operation = rm.REMOVE;
+    scene.world.collision_objects.push_back(rm);
+  }
+  scene_objects_.clear();
+  for (const auto & d : detections) {
+    moveit_msgs::msg::CollisionObject o;
+    o.id = sceneId(d.id);
+    o.header.frame_id = world_frame_;
+    o.pose = poseMsg(Eigen::Translation3d(d.position) *
+        Eigen::AngleAxisd(d.yaw, Eigen::Vector3d::UnitZ()));
+    o.primitives.push_back(primitiveFor(d, d.size.z()));
+    o.primitive_poses.emplace_back();
+    o.primitive_poses.back().orientation.w = 1.0;
+    o.operation = o.ADD;
+    scene.world.collision_objects.push_back(o);
+    scene_objects_.insert(o.id);
+  }
+  applyScene(scene);
+}
+
+void MoveItTaskInterface::removeCollisionObject(const std::string & id)
+{
+  moveit_msgs::msg::PlanningScene scene;
+  moveit_msgs::msg::CollisionObject rm;
+  rm.id = sceneId(id);
+  rm.header.frame_id = world_frame_;
+  rm.operation = rm.REMOVE;
+  scene.world.collision_objects.push_back(rm);
+  scene_objects_.erase(rm.id);
+  applyScene(scene);
+}
+
+void MoveItTaskInterface::attachInScene(const Detection & target)
+{
+  // The attached shape starts 8 mm above the detected bottom so that an object resting on
+  // the table (or a small height error) does not put the start state in collision.
+  const double lift = 0.008;
+  moveit_msgs::msg::AttachedCollisionObject aco;
+  aco.link_name = "panda_hand";
+  aco.object.id = sceneId(target.id);
+  aco.object.header.frame_id = world_frame_;
+  Eigen::Vector3d c = target.position;
+  c.z() += lift / 2.0;
+  aco.object.pose = poseMsg(Eigen::Translation3d(c) *
+      Eigen::AngleAxisd(target.yaw, Eigen::Vector3d::UnitZ()));
+  aco.object.primitives.push_back(primitiveFor(target, target.size.z() - lift));
+  aco.object.primitive_poses.emplace_back();
+  aco.object.primitive_poses.back().orientation.w = 1.0;
+  aco.object.operation = aco.object.ADD;
+  aco.touch_links = {"panda_hand", "panda_leftfinger", "panda_rightfinger", "panda_link7"};
+  moveit_msgs::msg::PlanningScene scene;
+  scene.robot_state.is_diff = true;
+  scene.robot_state.attached_collision_objects.push_back(aco);
+  applyScene(scene);
+}
+
+void MoveItTaskInterface::detachInScene(const std::string & id, bool remove)
+{
+  moveit_msgs::msg::PlanningScene scene;
+  moveit_msgs::msg::AttachedCollisionObject aco;
+  aco.link_name = "panda_hand";
+  aco.object.id = sceneId(id);
+  aco.object.operation = aco.object.REMOVE;
+  scene.robot_state.is_diff = true;
+  scene.robot_state.attached_collision_objects.push_back(aco);
+  if (remove) {
+    moveit_msgs::msg::CollisionObject rm;
+    rm.id = sceneId(id);
+    rm.header.frame_id = world_frame_;
+    rm.operation = rm.REMOVE;
+    scene.world.collision_objects.push_back(rm);
+  }
+  applyScene(scene);
+}
+
+MotionResult MoveItTaskInterface::moveToNamed(const std::string & name)
+{
+  MotionResult r;
+  arm_->setStartStateToCurrentState();
+  if (!arm_->setNamedTarget(name)) {
+    r.message = "unknown named target " + name;
+    return r;
+  }
+  for (int a = 0; a < 3 && !r.success; ++a) {
+    moveit::planning_interface::MoveGroupInterface::Plan plan;
+    const double t0 = wall();
+    const bool ok = arm_->plan(plan) == moveit::core::MoveItErrorCode::SUCCESS;
+    r.planning_time_s += wall() - t0;
+    ++r.planning_attempts;
+    if (ok) {
+      r.success = arm_->execute(plan) == moveit::core::MoveItErrorCode::SUCCESS;
+    }
+  }
+  return r;
+}
+
+MotionResult MoveItTaskInterface::moveToPose(const Eigen::Isometry3d & pose, int attempts)
+{
+  MotionResult r;
+  for (int a = 0; a < attempts && !r.success; ++a) {
+    arm_->setStartStateToCurrentState();
+    arm_->setPoseTarget(poseMsg(pose), tcp_link_);
+    moveit::planning_interface::MoveGroupInterface::Plan plan;
+    const double t0 = wall();
+    const bool ok = arm_->plan(plan) == moveit::core::MoveItErrorCode::SUCCESS;
+    r.planning_time_s += wall() - t0;
+    ++r.planning_attempts;
+    if (!ok) {
+      continue;
+    }
+    r.success = arm_->execute(plan) == moveit::core::MoveItErrorCode::SUCCESS;
+    if (!r.success) {
+      RCLCPP_WARN(node_->get_logger(), "execution failed, re-planning from current state");
+    }
+  }
+  arm_->clearPoseTargets();
+  return r;
+}
+
+MotionResult MoveItTaskInterface::moveCartesian(const Eigen::Isometry3d & pose)
+{
+  MotionResult r;
+  moveit_msgs::msg::RobotTrajectory traj;
+  arm_->setStartStateToCurrentState();
+  const double t0 = wall();
+  const double fraction = arm_->computeCartesianPath(std::vector<geometry_msgs::msg::Pose>{poseMsg(pose)}, 0.005, traj, true);
+  r.planning_time_s = wall() - t0;
+  r.planning_attempts = 1;
+  if (fraction < 0.99) {
+    r.message = "cartesian path fraction " + std::to_string(fraction);
+    RCLCPP_WARN(node_->get_logger(), "%s", r.message.c_str());
+    return r;
+  }
+  // Re-time the straight-line path with conservative Cartesian-phase scaling.
+  auto state = arm_->getCurrentState(2.0);
+  if (!state) {
+    r.message = "no current state";
+    return r;
+  }
+  robot_trajectory::RobotTrajectory rt(arm_->getRobotModel(), "panda_arm");
+  rt.setRobotTrajectoryMsg(*state, traj);
+  trajectory_processing::TimeOptimalTrajectoryGeneration totg;
+  totg.computeTimeStamps(rt, cartesian_velocity_scaling_, cartesian_acceleration_scaling_);
+  rt.getRobotTrajectoryMsg(traj);
+  r.success = arm_->execute(traj) == moveit::core::MoveItErrorCode::SUCCESS;
+  return r;
+}
+
+Eigen::Isometry3d MoveItTaskInterface::currentTcpPose()
+{
+  try {
+    const auto t = tf_buffer_->lookupTransform(world_frame_, tcp_link_, tf2::TimePointZero, 1s);
+    return tf2::transformToEigen(t);
+  } catch (const tf2::TransformException & e) {
+    RCLCPP_WARN(node_->get_logger(), "TF %s", e.what());
+    return Eigen::Isometry3d::Identity();
+  }
+}
+
+bool MoveItTaskInterface::commandFingers(double each, double duration_s)
+{
+  FJT::Goal goal;
+  goal.trajectory.joint_names = {"panda_finger_joint1", "panda_finger_joint2"};
+  trajectory_msgs::msg::JointTrajectoryPoint pt;
+  pt.positions = {each, each};
+  pt.time_from_start = rclcpp::Duration::from_seconds(duration_s);
+  goal.trajectory.points.push_back(pt);
+  auto gh_fut = hand_client_->async_send_goal(goal);
+  if (!waitFor(gh_fut, 5.0) || !gh_fut.get()) {
+    RCLCPP_ERROR(node_->get_logger(), "gripper goal rejected");
+    return false;
+  }
+  auto res_fut = hand_client_->async_get_result(gh_fut.get());
+  if (!waitFor(res_fut, duration_s * 3.0 + 5.0)) {
+    RCLCPP_ERROR(node_->get_logger(), "gripper goal timed out");
+    return false;
+  }
+  return true;
+}
+
+bool MoveItTaskInterface::openGripper(double width)
+{
+  return commandFingers(std::clamp(width, 0.0, 0.08) / 2.0, 0.6);
+}
+
+double MoveItTaskInterface::closeGripper()
+{
+  commandFingers(0.0, 1.0);
+  std::this_thread::sleep_for(400ms);   // let the contact settle
+  std::lock_guard<std::mutex> lk(js_mutex_);
+  return joint_pos_["panda_finger_joint1"] + joint_pos_["panda_finger_joint2"];
+}
+
+bool MoveItTaskInterface::simAttach(bool attach)
+{
+  if (!attach_client_->wait_for_service(2s)) {
+    RCLCPP_ERROR(node_->get_logger(), "sim attach service unavailable");
+    return false;
+  }
+  auto req = std::make_shared<pnp_interfaces::srv::SimAttach::Request>();
+  req->attach = attach;
+  auto fut = attach_client_->async_send_request(req);
+  if (!waitFor(fut, 5.0)) {
+    return false;
+  }
+  const auto res = fut.get();
+  RCLCPP_INFO(node_->get_logger(), "sim %s: %s (%s)", attach ? "attach" : "detach",
+    res->model.c_str(), res->message.c_str());
+  return res->success;
+}
+
+}  // namespace pnp_task
