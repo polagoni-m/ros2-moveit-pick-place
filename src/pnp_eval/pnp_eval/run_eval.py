@@ -131,7 +131,13 @@ def run(args):
         if seed in done:
             continue
         wall0 = time.monotonic()
-        layout = node.setup_scene(seed)
+        try:
+            layout = node.setup_scene(seed)
+        except RuntimeError as e:
+            # Nothing ran yet, so nothing is recorded; the seed is redone after the restart.
+            print(f'[{args.mode}] seed {seed}: stack fault before the scene ({e}); stopping '
+                  'so the stack can be restarted', flush=True)
+            break
         initial = node.snapshot()
         node.detection_log = []
         res = node.call(node.run_task, RunTask.Request(
@@ -140,12 +146,13 @@ def run(args):
         final = node.snapshot()
         on_table = [k for k in cell['objects']
                     if k in final and sc.classify_final(k, final[k], cell) == 'table']
-        # Health check after every scene: the detection service must still answer (a cheap
-        # ground-truth request; a dead or hung detector fails it).
+        # Health check after every scene: the detection service must still answer and, in
+        # perception mode, still get camera frames (a dead or hung detector or a stalled
+        # camera fails it). The oracle probe asks for ground truth, as the oracle task does.
         detections = list(node.detection_log)   # before the probe adds its own result
         try:
-            probe = node.call(node.detect_client,
-                              DetectObjects.Request(use_ground_truth=True), 10.0)
+            probe = node.call(node.detect_client, DetectObjects.Request(
+                use_ground_truth=args.mode == 'oracle'), 10.0)
         except RuntimeError:
             probe = None
         fault = None
@@ -153,6 +160,8 @@ def run(args):
             fault = 'run_task timed out'
         elif probe is None:
             fault = 'detection service dead or not answering after the run'
+        elif not probe.success:
+            fault = f'detection failing after the run ({probe.message})'
         elif any(sc.classify_final(k, final[k], cell) == 'held'
                  for k in cell['objects'] if k in final):
             fault = 'an object is still welded to the hand after the run (detach lost)'
