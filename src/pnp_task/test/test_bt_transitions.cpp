@@ -46,6 +46,8 @@ public:
   std::deque<double> grasp_widths;     // scripted closed widths (default: object width)
   bool detect_fails{false};
   int lift_cartesian_failures{0};      // fail this many Cartesian lifts while holding
+  int empty_retreat_failures{0};       // fail this many upward moves with an empty hand
+  std::vector<double> openings;        // every openGripper() width
   std::vector<std::string> log;
   double clock{0.0};
   std::string held;
@@ -94,12 +96,26 @@ public:
       log.push_back("lift_cartesian_failed");
       return {false, 0.05, 1, ""};
     }
+    if (held.empty() && pose.translation().z() > tcp.translation().z() + 0.05 &&
+      empty_retreat_failures > 0)
+    {
+      --empty_retreat_failures;
+      log.push_back("retreat_blocked");
+      return {false, 0.05, 1, ""};
+    }
     tcp = pose;
     return {true, 0.05, 1, ""};
   }
-  Eigen::Isometry3d currentTcpPose() override {return tcp;}
-  bool openGripper(double) override
+  MotionResult escapeUp(double dz) override
   {
+    log.push_back("escape");
+    tcp.translation().z() += dz;
+    return {true, 0.05, 1, ""};
+  }
+  Eigen::Isometry3d currentTcpPose() override {return tcp;}
+  bool openGripper(double w) override
+  {
+    openings.push_back(w);
     if (!held.empty()) {   // released over a bin
       ++placed[held];
       table.erase(std::remove_if(table.begin(), table.end(),
@@ -251,4 +267,37 @@ TEST_F(Fixture, FailedCartesianLiftFallsBackToPlannedLift)
   const auto it = std::find(mock.log.begin(), mock.log.end(), "lift_cartesian_failed");
   ASSERT_NE(it, mock.log.end());
   EXPECT_EQ(*(it + 1), "lift_planned");
+}
+
+TEST_F(Fixture, BlockedRetreatAfterReleaseEscapesStraightUp)
+{
+  // After letting go inside a bin the open fingers may touch the bin wall in the planning
+  // scene; the collision-checked retreat then fails and the tree must back out anyway
+  // instead of leaving the arm wedged for every later run.
+  mock.table = {det("red_0", "red", 0.45, 0.10), det("blue_0", "blue", 0.50, -0.10)};
+  mock.empty_retreat_failures = 1;
+  run();
+  ASSERT_EQ(state.attempts.size(), 2u);
+  EXPECT_TRUE(state.attempts[0].success);
+  EXPECT_TRUE(state.attempts[1].success);
+  EXPECT_EQ(state.attempts[0].escapes, 1);
+  EXPECT_EQ(state.attempts[1].escapes, 0);
+  const auto it = std::find(mock.log.begin(), mock.log.end(), "retreat_blocked");
+  ASSERT_NE(it, mock.log.end());
+  EXPECT_EQ(*(it + 1), "escape");
+}
+
+TEST_F(Fixture, ReleaseOpensOnlySlightlyWiderThanTheObject)
+{
+  mock.table = {det("red_0", "red", 0.45, 0.10)};
+  run();
+  ASSERT_EQ(state.attempts.size(), 1u);
+  ASSERT_TRUE(state.attempts[0].success);
+  // openings: initial full open, approach opening, release opening
+  ASSERT_GE(mock.openings.size(), 3u);
+  const double approach = mock.openings[mock.openings.size() - 2];
+  const double release = mock.openings.back();
+  EXPECT_LT(approach, 0.08);
+  EXPECT_LT(release, approach);
+  EXPECT_NEAR(release, 0.045 + GraspParams{}.release_clearance, 1e-9);
 }

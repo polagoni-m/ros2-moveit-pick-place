@@ -36,6 +36,7 @@ public:
   MotionResult moveToNamed(const std::string & name) override;
   MotionResult moveToPose(const Eigen::Isometry3d & pose, int attempts) override;
   MotionResult moveCartesian(const Eigen::Isometry3d & pose) override;
+  MotionResult escapeUp(double dz) override;
   Eigen::Isometry3d currentTcpPose() override;
   bool openGripper(double width) override;
   double closeGripper() override;
@@ -52,6 +53,7 @@ private:
 
   bool applyScene(const moveit_msgs::msg::PlanningScene & scene);
   void ensureWithinBounds();
+  MotionResult cartesian(const Eigen::Isometry3d & pose, bool avoid_collisions);
   bool seededIk(const Eigen::Isometry3d & pose, double noise, std::vector<double> & joints);
   bool commandFingers(double each, double duration_s);
   static std::string sceneId(const std::string & detection_id) {return "obj_" + detection_id;}

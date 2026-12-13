@@ -1,5 +1,6 @@
 #include "pnp_task/bt_nodes.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 
@@ -12,6 +13,20 @@ double wallNow()
 {
   using clock = std::chrono::steady_clock;
   return std::chrono::duration<double>(clock::now().time_since_epoch()).count();
+}
+
+/// Opening used to let go of an object: the object width plus a small release clearance,
+/// never more than the approach opening of the grasp (which was checked against neighbours)
+/// and never the full stroke unless no grasp has been selected yet. A fully open finger can
+/// reach the bin wall when the object is placed in an off-centre slot.
+double releaseOpening(const TaskState & st)
+{
+  const auto & g = st.config.grasp;
+  if (st.grasp.width <= 0.0) {
+    return g.max_opening;
+  }
+  const double w = std::min(st.grasp.open_width, st.grasp.width + g.release_clearance);
+  return std::min(g.max_opening, w);
 }
 
 /// Common base: access to the interface/state and failure bookkeeping.
@@ -269,7 +284,9 @@ public:
     return {BT::InputPort<double>("height", 0.15, ""),
       BT::InputPort<bool>("required", true, ""),
       BT::InputPort<bool>("planned", false, "use the sampling planner instead of a line"),
-      BT::InputPort<bool>("record_failure", true, "false when a fallback follows")};
+      BT::InputPort<bool>("record_failure", true, "false when a fallback follows"),
+      BT::InputPort<bool>("escape", false,
+        "if the line is blocked, back out straight up without collision checking")};
   }
   BT::NodeStatus tick() override
   {
@@ -282,8 +299,14 @@ public:
     const bool planned = getInput<bool>("planned").value_or(false);
     Eigen::Isometry3d T = iface_->currentTcpPose();
     T.translation().z() += h;
-    const auto r = planned ? iface_->moveToPose(T, st_->config.planning_attempts) :
+    auto r = planned ? iface_->moveToPose(T, st_->config.planning_attempts) :
       iface_->moveCartesian(T);
+    if (!r.success && !planned && getInput<bool>("escape").value_or(false)) {
+      // Typical case: the opened fingers touch a bin wall in the planning scene, so the
+      // start state is in collision and every collision-checked motion is rejected.
+      ++st_->current.escapes;
+      r = iface_->escapeUp(h);
+    }
     account(r);
     if (r.success || !required) {
       return BT::NodeStatus::SUCCESS;
@@ -353,7 +376,8 @@ public:
   using TaskNode::TaskNode;
   BT::NodeStatus tick() override
   {
-    const bool opened = iface_->openGripper(st_->config.grasp.max_opening);
+    // Open just enough to let go (see releaseOpening), not the full stroke.
+    const bool opened = iface_->openGripper(releaseOpening(*st_));
     if (st_->sim_attached) {
       iface_->simAttach(false);
       st_->sim_attached = false;
@@ -403,7 +427,7 @@ public:
       st_->failures.push_back({st_->target.color, st_->target.position.head<2>()});
       st_->in_attempt = false;
     }
-    iface_->openGripper(st_->config.grasp.max_opening);
+    iface_->openGripper(releaseOpening(*st_));
     if (st_->sim_attached) {
       iface_->simAttach(false);
       st_->sim_attached = false;
@@ -412,12 +436,18 @@ public:
       iface_->detachInScene(st_->target.id, true);
       st_->scene_attached = false;
     }
-    // Back off upwards if we are low over the table; the main loop then returns to the
-    // observe pose before detecting again.
+    // Back off upwards if we are low over the table or a bin; the main loop then returns
+    // to the observe pose before detecting again. If even that is blocked (start state in
+    // collision), leave along the vertical line without collision checking.
     Eigen::Isometry3d T = iface_->currentTcpPose();
     if (T.translation().z() < 0.20) {
       T.translation().z() += 0.10;
-      iface_->moveCartesian(T);
+      if (!iface_->moveCartesian(T).success) {
+        iface_->escapeUp(0.10);
+        if (!st_->attempts.empty()) {
+          ++st_->attempts.back().escapes;
+        }
+      }
     }
     return BT::NodeStatus::SUCCESS;
   }

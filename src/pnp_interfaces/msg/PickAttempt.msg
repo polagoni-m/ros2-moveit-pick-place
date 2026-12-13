@@ -18,4 +18,5 @@ int32 feasible_grasps              # candidates surviving width + finger-clearan
 int32 grasps_tried                 # candidates sent to the planner
 float64 expected_grasp_width_m     # object width across the fingers, from the detection
 float64 measured_grasp_width_m     # finger opening after closing (0 if never closed)
+int32 escapes                      # collision-free-start escapes used (vertical, unchecked)
 DetectedObject target              # the detection used for grasp planning

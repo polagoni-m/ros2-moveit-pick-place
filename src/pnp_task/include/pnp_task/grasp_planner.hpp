@@ -13,6 +13,7 @@ struct GraspParams
   double max_opening{0.08};        // Panda hand stroke [m]
   double width_margin{0.012};      // object must be this much narrower than the stroke
   double approach_clearance{0.03}; // extra opening beyond the object width on approach [m]
+  double release_clearance{0.012}; // extra opening beyond the object width on release [m]
   double grasp_depth{0.022};       // TCP (finger-pad centre) below the object top [m]
   double min_tcp_height{0.018};    // keep finger tips off the table [m]
   double pregrasp_offset{0.10};    // pre-grasp is this far above the grasp [m]

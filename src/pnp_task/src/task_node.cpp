@@ -50,6 +50,7 @@ pnp_interfaces::msg::PickAttempt toMsg(const AttemptRecord & a)
   m.grasps_tried = a.grasps_tried;
   m.expected_grasp_width_m = a.expected_grasp_width_m;
   m.measured_grasp_width_m = a.measured_grasp_width_m;
+  m.escapes = a.escapes;
   auto & t = m.target;
   t.id = a.target.id;
   t.color = a.target.color;

@@ -40,6 +40,10 @@ public:
   virtual MotionResult moveToPose(const Eigen::Isometry3d & pose, int attempts) = 0;
   /// Straight-line Cartesian move of panda_tcp to ``pose``.
   virtual MotionResult moveCartesian(const Eigen::Isometry3d & pose) = 0;
+  /// Straight up by ``dz`` WITHOUT collision checking. Only for backing out of a contact
+  /// state (start state in collision, e.g. an open finger touching a bin wall) along the
+  /// line the hand came down on; regular motions always check collisions.
+  virtual MotionResult escapeUp(double dz) = 0;
   /// Current panda_tcp pose in the world frame.
   virtual Eigen::Isometry3d currentTcpPose() = 0;
 

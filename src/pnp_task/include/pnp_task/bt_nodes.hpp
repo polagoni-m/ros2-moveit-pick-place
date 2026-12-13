@@ -38,6 +38,7 @@ struct AttemptRecord
   int grasps_tried{0};
   double expected_grasp_width_m{0.0};
   double measured_grasp_width_m{0.0};
+  int escapes{0};                  // escapeUp() calls (start state was in collision)
 };
 
 struct TaskConfig

@@ -389,12 +389,27 @@ MotionResult MoveItTaskInterface::moveToPose(const Eigen::Isometry3d & pose, int
 
 MotionResult MoveItTaskInterface::moveCartesian(const Eigen::Isometry3d & pose)
 {
+  return cartesian(pose, true);
+}
+
+MotionResult MoveItTaskInterface::escapeUp(double dz)
+{
+  Eigen::Isometry3d T = currentTcpPose();
+  T.translation().z() += dz;
+  RCLCPP_WARN(node_->get_logger(), "escape: %.0f mm straight up without collision checking",
+    dz * 1000.0);
+  return cartesian(T, false);
+}
+
+MotionResult MoveItTaskInterface::cartesian(const Eigen::Isometry3d & pose, bool avoid_collisions)
+{
   MotionResult r;
   ensureWithinBounds();
   moveit_msgs::msg::RobotTrajectory traj;
   arm_->setStartStateToCurrentState();
   const double t0 = wall();
-  const double fraction = arm_->computeCartesianPath(std::vector<geometry_msgs::msg::Pose>{poseMsg(pose)}, 0.005, traj, true);
+  const double fraction = arm_->computeCartesianPath(
+    std::vector<geometry_msgs::msg::Pose>{poseMsg(pose)}, 0.005, traj, avoid_collisions);
   r.planning_time_s = wall() - t0;
   r.planning_attempts = 1;
   if (fraction < 0.99) {

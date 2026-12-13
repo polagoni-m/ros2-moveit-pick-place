@@ -51,7 +51,7 @@
       <MoveToPlace/>
       <LowerToPlace/>
       <ReleaseObject/>
-      <Retreat height="0.10" required="false"/>
+      <Retreat height="0.10" required="false" escape="true"/>
       <FinishAttempt/>
     </Sequence>
   </BehaviorTree>
