@@ -341,6 +341,7 @@ def main():
         args.objects = os.path.join(get_package_share_directory('pnp_description'),
                                     'config', 'objects.yaml')
     cell = sc.load_cell(args.objects)
+    os.makedirs(args.out, exist_ok=True)
     res = {}
     for path in sorted(glob.glob(os.path.join(args.raw, '*.jsonl'))):
         cond = os.path.splitext(os.path.basename(path))[0]
