@@ -6,6 +6,7 @@ success, and Gazebo's ground-truth pose of some object must be inside the bin of
 colour. Enabled with -DPNP_INTEGRATION_TESTS=ON (needs a machine that can run Gazebo).
 """
 import os
+import signal
 import time
 import unittest
 
@@ -78,3 +79,38 @@ class TestOnePick(unittest.TestCase):
         self.assertEqual(len(outcomes), len(self.cell['objects']))
         self.assertEqual(sum(v == 'correct_bin' for v in outcomes.values()), 1, outcomes)
         self.assertEqual(sum(v == 'wrong_bin' for v in outcomes.values()), 0, outcomes)
+
+
+@launch_testing.post_shutdown_test()
+class TestCleanup(unittest.TestCase):
+
+    def test_no_orphaned_gz_server(self):
+        """Stop a gz-sim server left behind by this test (best effort).
+
+        launch_testing stops the ``gz`` ruby wrapper, but the server child can survive it and
+        is then re-parented to init. Only orphans running this package's world are touched.
+        """
+        world = os.path.join(get_package_share_directory('pnp_description'), 'worlds',
+                             'pnp_cell.sdf')
+        deadline = time.time() + 10.0
+        while time.time() < deadline:
+            orphans = []
+            for pid in filter(str.isdigit, os.listdir('/proc')):
+                try:
+                    with open(f'/proc/{pid}/cmdline', 'rb') as f:
+                        cmd = f.read().replace(b'\0', b' ').decode(errors='replace')
+                    with open(f'/proc/{pid}/stat') as f:
+                        ppid = int(f.read().rsplit(')', 1)[1].split()[1])
+                except (OSError, ValueError, IndexError):
+                    continue
+                if cmd.startswith('gz sim') and world in cmd and ppid == 1:
+                    orphans.append(int(pid))
+            if not orphans:
+                return
+            for pid in orphans:
+                try:
+                    os.kill(pid, signal.SIGTERM if time.time() < deadline - 3.0
+                            else signal.SIGKILL)
+                except OSError:
+                    pass
+            time.sleep(1.0)

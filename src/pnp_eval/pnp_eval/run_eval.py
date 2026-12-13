@@ -136,6 +136,20 @@ def run(args):
             use_ground_truth=args.mode == 'oracle', max_picks=args.max_picks), args.timeout)
         time.sleep(1.5)
         final = node.snapshot()
+        on_table = [k for k in cell['objects']
+                    if k in final and sc.classify_final(k, final[k], cell) == 'table']
+        if res is not None and not res.attempts and on_table:
+            # The task gave up without trying a single pick although objects are still on
+            # the table: the stack is wedged (e.g. the arm is stuck in a collision state).
+            # Do not record the seed; log the fault and let run_eval.sh restart the stack.
+            with open(args.out + '.faults', 'a') as f:
+                f.write(json.dumps({'seed': seed, 'mode': args.mode,
+                                    'task_message': res.message,
+                                    'wall_time': time.time()}) + '\n')
+            print(f'[{args.mode}] seed {seed}: stack fault (no attempt made, '
+                  f'{len(on_table)} objects on the table); stopping so the stack can be '
+                  'restarted', flush=True)
+            break
         record = {
             'seed': seed, 'mode': args.mode, 'layout': layout,
             'initial': {k: v for k, v in initial.items() if k in cell['objects']},
@@ -156,6 +170,7 @@ def run(args):
                 'grasps_tried': a.grasps_tried,
                 'expected_grasp_width_m': a.expected_grasp_width_m,
                 'measured_grasp_width_m': a.measured_grasp_width_m,
+                'escapes': a.escapes,
                 'target': det_to_dict(a.target)} for a in res.attempts],
             'detections': node.detection_log,
         }

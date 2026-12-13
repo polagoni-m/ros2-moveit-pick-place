@@ -7,7 +7,9 @@
 #
 # Each condition gets its own ROS_DOMAIN_ID and GZ_PARTITION, so several can run in
 # parallel. Results are appended to results/raw/<condition>.jsonl (resumable: finished
-# seeds are skipped). If a scene times out, the stack is restarted and the run resumes.
+# seeds are skipped). If a scene times out, or the task gives up without attempting a
+# pick (a wedged stack, logged to <condition>.jsonl.faults), the stack is restarted and the
+# run resumes from that seed.
 set -u
 COND=${1:?condition: perception|oracle|friction}
 SEEDS=${2:-0:50}
@@ -31,7 +33,7 @@ source "$ROOT/install/setup.bash"
 set -u
 
 lo=${SEEDS%:*}; hi=${SEEDS#*:}
-for round in 1 2 3 4 5; do
+for round in 1 2 3 4 5 6 7 8; do
   setsid ros2 launch pnp_task pick_place.launch.py sim_attach:=$ATTACH \
     > "$LOGDIR/${COND}_stack_$round.log" 2>&1 &
   STACK=$!

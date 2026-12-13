@@ -64,7 +64,7 @@ def attempt_model(attempt, scene):
     return None, None
 
 
-def analyze_condition(scenes, cell):
+def analyze_condition(scenes, cell, faults=0):
     objects, attempts, first_dets = [], [], []
     for s in scenes:
         if s['detections']:
@@ -124,6 +124,7 @@ def analyze_condition(scenes, cell):
     att_causes = {c: sum(a['category'] == c for a in attempts if not a['success'])
                   for c in TAXONOMY}
     return {
+        'faults': faults, 'escapes': sum(a.get('escapes', 0) for a in attempts),
         'scenes': len(scenes), 'objects': n_obj, 'placed': placed,
         'sort_rate': placed / n_obj if n_obj else float('nan'),
         'sort_ci': wilson(placed, n_obj),
@@ -190,6 +191,8 @@ def write_tables(res, out):
         f"{fmt(r['planning_per_call_ms']['p90'], 0)}")
     row('Perception service time, ms (median)', lambda r: fmt(r['perception_ms']['median'], 0))
     row('Scene time (all objects), sim s (median)', lambda r: fmt(r['scene_time']['median']))
+    row('Escape moves (retreat blocked, backed out unchecked)', lambda r: str(r['escapes']))
+    row('Stack restarts (wedged run, seed re-run)', lambda r: str(r['faults']))
     lines += ['', '## Pose estimation error (first detection of every scene, vs ground truth)',
               '', '| Metric | ' + ' | '.join(conds) + ' |', '|---|' + '---|' * len(conds)]
     row('Matched detections', lambda r: str(r['n_dets']))
@@ -255,12 +258,12 @@ def write_tables(res, out):
         cols = ['seed', 'index', 'model', 'target_id', 'success', 'failure_stage', 'category',
                 'cycle_time_s', 'cycle_wall_time_s', 'planning_time_s', 'planning_attempts',
                 'perception_time_s', 'grasp_candidates', 'feasible_grasps', 'grasps_tried',
-                'expected_grasp_width_m', 'measured_grasp_width_m']
+                'expected_grasp_width_m', 'measured_grasp_width_m', 'escapes']
         w.writerow(['condition'] + cols + ['xy_error_m', 'yaw_error_deg'])
         for c in conds:
             for a in res[c]['attempt_rows']:
                 e = a['pose_error'] or {}
-                w.writerow([c] + [a[k] for k in cols] +
+                w.writerow([c] + [a.get(k, '') for k in cols] +
                            [e.get('xy_error_m', ''), e.get('yaw_error_deg', '')])
     return conds
 
@@ -347,7 +350,11 @@ def main():
         cond = os.path.splitext(os.path.basename(path))[0]
         with open(path) as f:
             scenes = [json.loads(line) for line in f if line.strip()]
-        res[cond] = analyze_condition(scenes, cell)
+        faults = 0
+        if os.path.exists(path + '.faults'):
+            with open(path + '.faults') as f:
+                faults = sum(1 for line in f if line.strip())
+        res[cond] = analyze_condition(scenes, cell, faults)
     conds = write_tables(res, args.out)
     plot(res, conds, args.out)
     for c in conds:
