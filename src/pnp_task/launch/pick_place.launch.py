@@ -13,6 +13,7 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, Time
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 from pnp_description.moveit_config import build_moveit_config
 
@@ -43,7 +44,8 @@ def generate_launch_description():
                     mc.robot_description_kinematics, mc.joint_limits,
                     os.path.join(task_share, 'config', 'task.yaml'),
                     {'use_sim_time': True, 'objects_file': objects,
-                     'use_sim_attach': LaunchConfiguration('sim_attach')}])
+                     'use_sim_attach': ParameterValue(LaunchConfiguration('sim_attach'),
+                                                     value_type=bool)}])
 
     return LaunchDescription([
         DeclareLaunchArgument('headless', default_value='true'),

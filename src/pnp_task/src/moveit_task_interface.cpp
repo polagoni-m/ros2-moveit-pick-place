@@ -5,7 +5,9 @@
 #include <shape_msgs/msg/solid_primitive.hpp>
 #include <tf2_eigen/tf2_eigen.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 
 using namespace std::chrono_literals;
@@ -274,6 +276,7 @@ void MoveItTaskInterface::detachInScene(const std::string & id, bool remove)
 MotionResult MoveItTaskInterface::moveToNamed(const std::string & name)
 {
   MotionResult r;
+  ensureWithinBounds();
   arm_->setStartStateToCurrentState();
   if (!arm_->setNamedTarget(name)) {
     r.message = "unknown named target " + name;
@@ -292,12 +295,81 @@ MotionResult MoveItTaskInterface::moveToNamed(const std::string & name)
   return r;
 }
 
+void MoveItTaskInterface::ensureWithinBounds()
+{
+  // Gazebo's position control can overshoot a joint limit by a hair after a motion that
+  // ends near it. MoveIt then rejects every request ("start state out of bounds"), so
+  // nudge the arm back inside the limits with a short direct trajectory first.
+  auto state = arm_->getCurrentState(2.0);
+  if (!state) {
+    return;
+  }
+  const auto * jmg = state->getJointModelGroup("panda_arm");
+  if (state->satisfiesBounds(jmg, 0.0)) {
+    return;
+  }
+  moveit_msgs::msg::RobotTrajectory traj;
+  traj.joint_trajectory.joint_names = jmg->getVariableNames();
+  trajectory_msgs::msg::JointTrajectoryPoint p0, p1;
+  state->copyJointGroupPositions(jmg, p0.positions);
+  p1.positions = p0.positions;
+  for (size_t i = 0; i < jmg->getVariableNames().size(); ++i) {
+    const auto & b = state->getRobotModel()->getVariableBounds(jmg->getVariableNames()[i]);
+    p1.positions[i] = std::clamp(p0.positions[i], b.min_position_ + 0.03, b.max_position_ - 0.03);
+  }
+  p0.time_from_start = rclcpp::Duration::from_seconds(0.0);
+  p1.time_from_start = rclcpp::Duration::from_seconds(1.0);
+  traj.joint_trajectory.points = {p0, p1};
+  RCLCPP_WARN(node_->get_logger(), "arm slightly outside its joint limits; moving back inside");
+  arm_->execute(traj);
+  ++bounds_recoveries_;
+}
+
+bool MoveItTaskInterface::seededIk(
+  const Eigen::Isometry3d & pose, double noise, std::vector<double> & joints)
+{
+  // KDL converges to the IK branch closest to its seed. Seeding from the "ready" posture
+  // turned towards the target (and with the wrist pre-rotated to the requested hand yaw)
+  // keeps the arm elbow-up instead of in one of the folded-back branches that random
+  // seeds sometimes produce.
+  auto state = arm_->getCurrentState(2.0);
+  if (!state) {
+    return false;
+  }
+  const auto * jmg = state->getJointModelGroup("panda_arm");
+  const double base_yaw = std::atan2(pose.translation().y(), pose.translation().x());
+  const double hand_yaw = std::atan2(pose.linear()(1, 0), pose.linear()(0, 0));
+  double j7 = 0.785 + base_yaw - hand_yaw;
+  while (j7 > 2.9) {j7 -= 2.0 * M_PI;}
+  while (j7 < -2.9) {j7 += 2.0 * M_PI;}
+  std::vector<double> seed = {base_yaw, -0.4, 0.0, -2.2, 0.0, 1.9, j7};
+  for (size_t i = 1; i < 6 && noise > 0.0; ++i) {
+    seed[i] += noise * (2.0 * (static_cast<double>(std::rand()) / RAND_MAX) - 1.0);
+  }
+  state->setJointGroupPositions(jmg, seed);
+  state->enforceBounds(jmg);
+  if (!state->setFromIK(jmg, pose, tcp_link_, 0.1)) {
+    return false;
+  }
+  if (!state->satisfiesBounds(jmg, 0.05)) {
+    return false;   // stay away from the limits (see ensureWithinBounds)
+  }
+  state->copyJointGroupPositions(jmg, joints);
+  return true;
+}
+
 MotionResult MoveItTaskInterface::moveToPose(const Eigen::Isometry3d & pose, int attempts)
 {
   MotionResult r;
+  ensureWithinBounds();
   for (int a = 0; a < attempts && !r.success; ++a) {
     arm_->setStartStateToCurrentState();
-    arm_->setPoseTarget(poseMsg(pose), tcp_link_);
+    std::vector<double> goal;
+    if (seededIk(pose, 0.35 * a, goal)) {
+      arm_->setJointValueTarget(goal);
+    } else {
+      arm_->setPoseTarget(poseMsg(pose), tcp_link_);   // fall back to goal sampling
+    }
     moveit::planning_interface::MoveGroupInterface::Plan plan;
     const double t0 = wall();
     const bool ok = arm_->plan(plan) == moveit::core::MoveItErrorCode::SUCCESS;
@@ -318,6 +390,7 @@ MotionResult MoveItTaskInterface::moveToPose(const Eigen::Isometry3d & pose, int
 MotionResult MoveItTaskInterface::moveCartesian(const Eigen::Isometry3d & pose)
 {
   MotionResult r;
+  ensureWithinBounds();
   moveit_msgs::msg::RobotTrajectory traj;
   arm_->setStartStateToCurrentState();
   const double t0 = wall();
@@ -326,6 +399,20 @@ MotionResult MoveItTaskInterface::moveCartesian(const Eigen::Isometry3d & pose)
   r.planning_attempts = 1;
   if (fraction < 0.99) {
     r.message = "cartesian path fraction " + std::to_string(fraction);
+    RCLCPP_WARN(node_->get_logger(), "%s", r.message.c_str());
+    return r;
+  }
+  // MoveIt 2.12 no longer applies a jump threshold here, so reject paths in which IK
+  // switched branches between two 5 mm waypoints (that shows up as a large joint step).
+  const auto & pts = traj.joint_trajectory.points;
+  double max_step = 0.0;
+  for (size_t i = 1; i < pts.size(); ++i) {
+    for (size_t j = 0; j < pts[i].positions.size(); ++j) {
+      max_step = std::max(max_step, std::abs(pts[i].positions[j] - pts[i - 1].positions[j]));
+    }
+  }
+  if (max_step > max_cartesian_joint_step_) {
+    r.message = "cartesian path joint jump " + std::to_string(max_step) + " rad";
     RCLCPP_WARN(node_->get_logger(), "%s", r.message.c_str());
     return r;
   }
@@ -397,6 +484,10 @@ bool MoveItTaskInterface::simAttach(bool attach)
   }
   auto req = std::make_shared<pnp_interfaces::srv::SimAttach::Request>();
   req->attach = attach;
+  const Eigen::Vector3d tcp = currentTcpPose().translation();
+  req->tcp.x = tcp.x();
+  req->tcp.y = tcp.y();
+  req->tcp.z = tcp.z();
   auto fut = attach_client_->async_send_request(req);
   if (!waitFor(fut, 5.0)) {
     return false;

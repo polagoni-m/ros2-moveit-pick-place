@@ -1,6 +1,7 @@
 # Simulation-only grasp stabilisation (see README): create / remove a fixed joint between
 # the hand and the object currently between the fingers.
 bool attach             # true: attach, false: detach whatever is attached
+geometry_msgs/Point tcp # current tool-centre-point position in the world frame (for attach)
 ---
 bool success
 string model            # gz model that was (de)attached

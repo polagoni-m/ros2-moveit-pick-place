@@ -124,6 +124,9 @@ private:
     state.resetRun();
 
     iface_->addStaticScene();
+    RCLCPP_INFO(node_->get_logger(), "run_task: %s detections, sim grasp attach %s, max_picks %d",
+      c.use_ground_truth ? "ground-truth" : "perception", c.use_sim_attach ? "ON" : "OFF",
+      c.max_picks);
     const double t0 = iface_->now();
     BT::NodeStatus status = BT::NodeStatus::FAILURE;
     try {

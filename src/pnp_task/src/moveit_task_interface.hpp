@@ -51,6 +51,8 @@ private:
   using FJT = control_msgs::action::FollowJointTrajectory;
 
   bool applyScene(const moveit_msgs::msg::PlanningScene & scene);
+  void ensureWithinBounds();
+  bool seededIk(const Eigen::Isometry3d & pose, double noise, std::vector<double> & joints);
   bool commandFingers(double each, double duration_s);
   static std::string sceneId(const std::string & detection_id) {return "obj_" + detection_id;}
 
@@ -77,6 +79,8 @@ private:
   double cartesian_velocity_scaling_{0.15};
   double cartesian_acceleration_scaling_{0.3};
   double planning_time_{2.0};
+  double max_cartesian_joint_step_{0.15};  // rad between consecutive 5 mm waypoints
+  int bounds_recoveries_{0};
 };
 
 }  // namespace pnp_task

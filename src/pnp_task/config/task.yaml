@@ -1,7 +1,6 @@
 pnp_task:
   ros__parameters:
     use_sim_time: true
-    use_sim_attach: true         # Gazebo fixed-joint grasp stabilisation (see README)
     max_total_attempts: 8        # per run (one scene)
     attempt_timeout_s: 120.0     # per pick-and-place cycle, sim time
     planning_attempts: 3         # OMPL retries per goal

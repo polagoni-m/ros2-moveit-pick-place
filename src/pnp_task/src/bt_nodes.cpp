@@ -267,7 +267,9 @@ public:
   static BT::PortsList providedPorts()
   {
     return {BT::InputPort<double>("height", 0.15, ""),
-      BT::InputPort<bool>("required", true, "")};
+      BT::InputPort<bool>("required", true, ""),
+      BT::InputPort<bool>("planned", false, "use the sampling planner instead of a line"),
+      BT::InputPort<bool>("record_failure", true, "false when a fallback follows")};
   }
   BT::NodeStatus tick() override
   {
@@ -277,12 +279,17 @@ public:
     if (required && checkTimeout(&s)) {
       return s;
     }
+    const bool planned = getInput<bool>("planned").value_or(false);
     Eigen::Isometry3d T = iface_->currentTcpPose();
     T.translation().z() += h;
-    const auto r = iface_->moveCartesian(T);
+    const auto r = planned ? iface_->moveToPose(T, st_->config.planning_attempts) :
+      iface_->moveCartesian(T);
     account(r);
     if (r.success || !required) {
       return BT::NodeStatus::SUCCESS;
+    }
+    if (!getInput<bool>("record_failure").value_or(true)) {
+      return BT::NodeStatus::FAILURE;
     }
     return fail("retreat");
   }

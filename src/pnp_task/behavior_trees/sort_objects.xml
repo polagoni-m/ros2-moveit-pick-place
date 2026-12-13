@@ -2,6 +2,9 @@
 <!--
   Sort every object on the table into the bin of its colour.
 
+  The lift after grasping is a straight Cartesian line; if that fails (IK branch jump,
+  collision) it falls back to a sampled OMPL plan to the same lifted pose.
+
   SortObjects: detect -> select -> pick-and-place, repeated until SelectTarget finds
   nothing pickable (or the attempt budget is used up). A failed PickAndPlace falls back
   to RecoverAttempt, which closes the attempt record and makes the robot safe, and the
@@ -41,7 +44,10 @@
       <CloseGripper/>
       <CheckGrasp/>
       <AttachObject/>
-      <Retreat height="0.15"/>
+      <Fallback>
+        <Retreat height="0.15" record_failure="false"/>
+        <Retreat height="0.15" planned="true"/>
+      </Fallback>
       <MoveToPlace/>
       <LowerToPlace/>
       <ReleaseObject/>

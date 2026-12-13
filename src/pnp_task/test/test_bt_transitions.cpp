@@ -45,6 +45,7 @@ public:
   std::deque<bool> pregrasp_results;   // scripted planner outcomes (default success)
   std::deque<double> grasp_widths;     // scripted closed widths (default: object width)
   bool detect_fails{false};
+  int lift_cartesian_failures{0};      // fail this many Cartesian lifts while holding
   std::vector<std::string> log;
   double clock{0.0};
   std::string held;
@@ -67,6 +68,7 @@ public:
   MotionResult moveToPose(const Eigen::Isometry3d & pose, int) override
   {
     clock += 2.0;
+    const Eigen::Isometry3d before = tcp;
     tcp = pose;
     if (pose.translation().z() > 0.1 && held.empty()) {   // pre-grasp
       log.push_back("pregrasp");
@@ -77,12 +79,21 @@ public:
       }
       return {ok, 0.5, 1, ""};
     }
-    log.push_back("preplace");
+    log.push_back(pose.translation().z() > before.translation().z() + 0.1 &&
+      std::abs(pose.translation().x() - before.translation().x()) < 1e-9 ?
+      "lift_planned" : "preplace");
     return {true, 0.4, 1, ""};
   }
   MotionResult moveCartesian(const Eigen::Isometry3d & pose) override
   {
     clock += 1.0;
+    if (!held.empty() && pose.translation().z() > tcp.translation().z() + 0.1 &&
+      lift_cartesian_failures > 0)
+    {
+      --lift_cartesian_failures;
+      log.push_back("lift_cartesian_failed");
+      return {false, 0.05, 1, ""};
+    }
     tcp = pose;
     return {true, 0.05, 1, ""};
   }
@@ -227,4 +238,17 @@ TEST_F(Fixture, TimeoutIsRecorded)
   run();
   ASSERT_EQ(state.attempts.size(), 1u);
   EXPECT_EQ(state.attempts[0].failure_stage, "timeout");
+}
+
+TEST_F(Fixture, FailedCartesianLiftFallsBackToPlannedLift)
+{
+  mock.table = {det("red_0", "red", 0.45, 0.10)};
+  mock.lift_cartesian_failures = 1;
+  run();
+  ASSERT_EQ(state.attempts.size(), 1u);
+  EXPECT_TRUE(state.attempts[0].success);
+  EXPECT_TRUE(state.attempts[0].failure_stage.empty());
+  const auto it = std::find(mock.log.begin(), mock.log.end(), "lift_cartesian_failed");
+  ASSERT_NE(it, mock.log.end());
+  EXPECT_EQ(*(it + 1), "lift_planned");
 }
