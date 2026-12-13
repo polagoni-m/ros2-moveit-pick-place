@@ -3,12 +3,14 @@
 
 Run next to a live stack (same ROS_DOMAIN_ID) while a scene is being sorted. It snapshots
 the planning scene (robot state, attached and world objects) at about 10 Hz from move_group.
-When task_node logs a failed Cartesian path ("cartesian path fraction ..."), it replays a
-13 cm vertical descent from the last snapshot with /compute_cartesian_path. It then steps a
+When task_node logs a failed Cartesian path ("cartesian path fraction ..."), it replays the
+vertical descent from the last snapshot with /compute_cartesian_path. It then steps a
 few millimetres below the last reachable pose (IK without collision checking) and asks
 /check_state_validity which bodies are in contact.
 
-    python3 scripts/diagnose_cartesian_failure.py   # then start a run in another shell
+    python3 scripts/diagnose_cartesian_failure.py [DESCENT_M]   # then start a run
+DESCENT_M is the length of the vertical line that failed: 0.13 (place descent, default) or
+0.10 (grasp approach).
 """
 import collections
 import sys
@@ -25,6 +27,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 
 C = PlanningSceneComponents
+DESCENT = float(sys.argv[1]) if len(sys.argv) > 1 else 0.13
 
 
 class Diag(Node):
@@ -64,7 +67,8 @@ class Diag(Node):
 
     def analyse(self):
         cands = [(t, s) for t, s in self.snaps
-                 if t < self.trigger and s.robot_state.attached_collision_objects]
+                 if t < self.trigger
+                 and (s.robot_state.attached_collision_objects or DESCENT < 0.13)]
         t, scene = cands[-1]
         print(f'snapshot {self.trigger - t:.2f} s before trigger')
         rs = scene.robot_state
@@ -86,7 +90,7 @@ class Diag(Node):
         tgt = Pose()
         tgt.orientation = tcp.orientation
         tgt.position.x, tgt.position.y = tcp.position.x, tcp.position.y
-        tgt.position.z = tcp.position.z - 0.13
+        tgt.position.z = tcp.position.z - DESCENT
         cq = GetCartesianPath.Request()
         cq.header.frame_id = 'world'
         cq.start_state = rs
