@@ -88,24 +88,31 @@ class TestCleanup(unittest.TestCase):
         """Stop a gz-sim server left behind by this test (best effort).
 
         launch_testing stops the ``gz`` ruby wrapper, but the server child can survive it and
-        is then re-parented to init. Only orphans running this package's world are touched.
+        is then re-parented to init (PID 1, or the per-session ``/init`` under WSL). Only gz
+        servers running this package's world whose parent is no longer a launch / gz process
+        are touched, so stacks started by ``ros2 launch`` elsewhere are left alone.
         """
         world = os.path.join(get_package_share_directory('pnp_description'), 'worlds',
                              'pnp_cell.sdf')
         deadline = time.time() + 10.0
         while time.time() < deadline:
-            orphans = []
+            servers, orphans = [], []
             for pid in filter(str.isdigit, os.listdir('/proc')):
                 try:
                     with open(f'/proc/{pid}/cmdline', 'rb') as f:
                         cmd = f.read().replace(b'\0', b' ').decode(errors='replace')
+                    if not (cmd.startswith('gz sim') and world in cmd):
+                        continue
                     with open(f'/proc/{pid}/stat') as f:
                         ppid = int(f.read().rsplit(')', 1)[1].split()[1])
+                    with open(f'/proc/{ppid}/cmdline', 'rb') as f:
+                        parent = f.read().replace(b'\0', b' ').decode(errors='replace')
                 except (OSError, ValueError, IndexError):
                     continue
-                if cmd.startswith('gz sim') and world in cmd and ppid == 1:
+                servers.append(int(pid))
+                if ppid == 1 or not any(k in parent for k in ('ruby', 'gz', 'launch', 'python')):
                     orphans.append(int(pid))
-            if not orphans:
+            if not servers:
                 return
             for pid in orphans:
                 try:
