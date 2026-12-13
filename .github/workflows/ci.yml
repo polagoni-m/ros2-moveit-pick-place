@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: colcon build + unit tests (ros:jazzy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: ros:jazzy
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: rosdep
+        run: |
+          apt-get update
+          rosdep update --rosdistro jazzy
+          rosdep install --from-paths src --ignore-src -y --rosdistro jazzy
+
+      - name: colcon build
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release --event-handlers console_cohesion+
+
+      - name: Lint (flake8, xmllint)
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          ament_flake8 src/pnp_perception src/pnp_eval src/pnp_task/launch src/pnp_task/test src/pnp_description/launch
+          ament_xmllint src/pnp_description src/pnp_task src/pnp_interfaces src/pnp_perception src/pnp_eval
+
+      - name: Unit tests (gtest + pytest; Gazebo launch test is local-only)
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon test --event-handlers console_cohesion+
+          colcon test-result --verbose
