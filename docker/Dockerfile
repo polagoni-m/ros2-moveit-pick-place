@@ -14,8 +14,11 @@ COPY src/ src/
 RUN apt-get update && rosdep update --rosdistro jazzy && \
     rosdep install --from-paths src --ignore-src -y --rosdistro jazzy && \
     rm -rf /var/lib/apt/lists/*
+# MoveIt-heavy translation units need ~1.5 GB each; raise BUILD_JOBS on big machines.
+ARG BUILD_JOBS=2
 RUN source /opt/ros/jazzy/setup.bash && \
-    colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release -DPNP_INTEGRATION_TESTS=ON \
+    MAKEFLAGS=-j${BUILD_JOBS} colcon build --parallel-workers ${BUILD_JOBS} \
+      --cmake-args -DCMAKE_BUILD_TYPE=Release -DPNP_INTEGRATION_TESTS=ON \
       --event-handlers console_cohesion+
 
 COPY docker/entrypoint.sh /entrypoint.sh

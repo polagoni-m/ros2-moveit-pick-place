@@ -34,4 +34,5 @@ uses, without modification:
   joint_limits.yaml are adapted from moveit_resources_panda_moveit_config (BSD-3-Clause).
 - MoveIt 2 (BSD-3-Clause), ros2_control / ros2_controllers / gz_ros2_control
   (Apache-2.0), BehaviorTree.CPP v4 (MIT), Gazebo Harmonic and ros_gz (Apache-2.0),
-  OpenCV (Apache-2.0), NumPy (BSD-3-Clause), Matplotlib (PSF-based license).
+  OpenCV (Apache-2.0), NumPy (BSD-3-Clause), Matplotlib (PSF-based license),
+  Pillow (MIT-CMU / HPND), PyYAML (MIT), yaml-cpp (MIT), Eigen (MPL-2.0).
