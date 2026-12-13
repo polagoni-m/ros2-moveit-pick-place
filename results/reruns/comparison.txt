@@ -1,0 +1,35 @@
+Reproduction re-runs (independent check, fresh clone, WSL2 Ubuntu 24.04, ROS 2 Jazzy, Gazebo Harmonic, CPU rendering)
+==================================================================================================================
+
+perception.jsonl / oracle.jsonl / friction.jsonl: seeds re-run on commit 4d52997 (the evaluated task code),
+one fresh stack per seed (scripts as in run_eval.sh, own ROS_DOMAIN_ID and GZ_PARTITION).
+perception_seed29_fixed.jsonl: perception seed 29 re-run on the commit that makes repeated detection failure a FAILURE.
+fault_injection_seed29.jsonl: perception seed 29 on the fixed code with detector_node killed (SIGKILL) 20 s into the
+run, to check the new status end to end. Not an evaluation scene.
+
+Per-seed comparison with results/raw (sorted objects, attempts, failing stages, median cycle sim s,
+median first-detection x-y error mm, scene sim s):
+
+perception seed 37 | raw: sorted 3/4, 5 att, fail ['approach', 'approach'], cycle 13.2, xy 1.44, scene 62.9 | rerun: sorted 3/4, 5 att, fail ['approach', 'approach'], cycle 13.5, xy 1.27, scene 66.5 | same per-object outcome: True
+perception seed 29 | raw: sorted 1/4, 1 att, fail [], cycle 14.3, xy 1.52, scene 17.4 | rerun: sorted 4/4, 4 att, fail [], cycle 13.2, xy 1.15, scene 64.6 | same per-object outcome: False
+perception seed  3 | raw: sorted 4/4, 4 att, fail [], cycle 13.2, xy 1.27, scene 63.0 | rerun: sorted 4/4, 4 att, fail [], cycle 13.4, xy 1.25, scene 65.3 | same per-object outcome: True
+perception seed  0 | raw: sorted 4/4, 4 att, fail [], cycle 13.1, xy 0.84, scene 65.1 | rerun: sorted 4/4, 4 att, fail [], cycle 13.0, xy 1.44, scene 65.1 | same per-object outcome: True
+perception seed 17 | raw: sorted 4/4, 4 att, fail [], cycle 13.5, xy 0.97, scene 64.2 | rerun: sorted 4/4, 4 att, fail [], cycle 13.6, xy 1.47, scene 66.5 | same per-object outcome: True
+perception seed 44 | raw: sorted 4/4, 4 att, fail [], cycle 13.7, xy 0.94, scene 65.2 | rerun: sorted 4/4, 4 att, fail [], cycle 13.7, xy 1.19, scene 68.0 | same per-object outcome: True
+oracle     seed 37 | raw: sorted 3/4, 5 att, fail ['approach', 'approach'], cycle 12.5, xy 0.0, scene 58.1 | rerun: sorted 3/4, 5 att, fail ['approach', 'approach'], cycle 12.6, xy 0.0, scene 60.1 | same per-object outcome: True
+oracle     seed 29 | raw: sorted 4/4, 4 att, fail [], cycle 12.8, xy 0.0, scene 59.9 | rerun: sorted 4/4, 4 att, fail [], cycle 12.7, xy 0.0, scene 61.8 | same per-object outcome: True
+oracle     seed  3 | raw: sorted 4/4, 4 att, fail [], cycle 12.6, xy 0.0, scene 59.6 | rerun: sorted 4/4, 4 att, fail [], cycle 12.5, xy 0.0, scene 61.0 | same per-object outcome: True
+oracle     seed  0 | raw: sorted 4/4, 4 att, fail [], cycle 12.3, xy 0.0, scene 61.4 | rerun: sorted 4/4, 4 att, fail [], cycle 12.3, xy 0.0, scene 61.4 | same per-object outcome: True
+oracle     seed 17 | raw: sorted 4/4, 4 att, fail [], cycle 12.7, xy 0.0, scene 60.4 | rerun: sorted 4/4, 4 att, fail [], cycle 12.8, xy 0.0, scene 62.5 | same per-object outcome: True
+oracle     seed 44 | raw: sorted 4/4, 4 att, fail [], cycle 12.8, xy 0.0, scene 60.8 | rerun: sorted 4/4, 4 att, fail [], cycle 13.0, xy 0.0, scene 63.3 | same per-object outcome: True
+friction   seed 37 | raw: sorted 3/4, 5 att, fail ['approach', 'approach'], cycle 13.1, xy 1.12, scene 62.3 | rerun: sorted 3/4, 5 att, fail ['approach', 'approach'], cycle 13.4, xy 1.33, scene 64.5 | same per-object outcome: True
+friction   seed  3 | raw: sorted 4/4, 4 att, fail [], cycle 13.0, xy 1.07, scene 61.9 | rerun: sorted 4/4, 4 att, fail [], cycle 13.1, xy 1.33, scene 64.2 | same per-object outcome: True
+friction   seed 12 | raw: sorted 4/4, 4 att, fail [], cycle 13.1, xy 1.42, scene 63.6 | rerun: sorted 4/4, 4 att, fail [], cycle 13.3, xy 1.22, scene 65.1 | same per-object outcome: True
+friction   seed 25 | raw: sorted 4/4, 4 att, fail [], cycle 13.3, xy 1.27, scene 62.5 | rerun: sorted 4/4, 4 att, fail [], cycle 13.0, xy 1.38, scene 63.2 | same per-object outcome: True
+friction   seed 44 | raw: sorted 4/4, 4 att, fail [], cycle 13.7, xy 1.5, scene 65.3 | rerun: sorted 4/4, 4 att, fail [], cycle 13.5, xy 1.16, scene 66.1 | same per-object outcome: True
+
+Fixed code, perception seed 29:
+  sorted 4 / 4, attempts 4 , task_message SUCCESS , stack_fault False
+Fault injection (detector killed mid-scene), fixed code:
+  sorted 1 / 4, attempts 1 , task_message 'FAILURE: detection failed 3 times in a row' , stack_fault True , fault_reason 'task aborted (FAILURE: detection failed 3 times in a row)'
+  task_node log: [task_node-13] [ERROR] [1797175025.653060669] [pnp_task]: run failed: FAILURE: detection failed 3 times in a row, 1/1 attempts succeeded, 51.5 s
