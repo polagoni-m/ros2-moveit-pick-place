@@ -20,7 +20,7 @@ from pnp_eval.scene import load_cell
 from pnp_interfaces.srv import SimAttach
 import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import Empty
 from tf2_msgs.msg import TFMessage
@@ -93,12 +93,18 @@ def main():
     node = SimAttachNode()
     # make sure nothing starts welded to the hand
     threading.Timer(3.0, node.detach_all).start()
-    ex = MultiThreadedExecutor(num_threads=2)
+    # The service never waits on another callback, so one executor thread is enough.
+    ex = SingleThreadedExecutor()
     ex.add_node(node)
     try:
         ex.spin()
-    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except Exception:
+        # After SIGINT the context is shut down underneath the executor (RCLError
+        # "context is not valid"); that is a normal exit, anything else is not.
+        if rclpy.ok():
+            raise
     finally:
         node.destroy_node()
         rclpy.try_shutdown()
