@@ -6,18 +6,23 @@
   direction: GZ_TO_ROS
 
 # Overhead RGB-D camera (colour and depth are pixel-aligned, same intrinsics).
+# lazy: the gz side is only subscribed (and the sensor only rendered) while a ROS node
+# subscribes, i.e. while the detector waits for a frame.
 - ros_topic_name: "/camera/image"
   gz_topic_name: "/camera/image"
+  lazy: true
   ros_type_name: "sensor_msgs/msg/Image"
   gz_type_name: "gz.msgs.Image"
   direction: GZ_TO_ROS
 - ros_topic_name: "/camera/depth_image"
   gz_topic_name: "/camera/depth_image"
+  lazy: true
   ros_type_name: "sensor_msgs/msg/Image"
   gz_type_name: "gz.msgs.Image"
   direction: GZ_TO_ROS
 - ros_topic_name: "/camera/camera_info"
   gz_topic_name: "/camera/camera_info"
+  lazy: true
   ros_type_name: "sensor_msgs/msg/CameraInfo"
   gz_type_name: "gz.msgs.CameraInfo"
   direction: GZ_TO_ROS

@@ -85,20 +85,14 @@ class DetectorNode(Node):
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
         self.tf_broadcaster = tf2_ros.TransformBroadcaster(self)
 
-        sensor_group = MutuallyExclusiveCallbackGroup()
+        self.sensor_group = MutuallyExclusiveCallbackGroup()
         self._lock = threading.Lock()
         self._frame = None            # (rgb_msg, depth_msg, info_msg)
         self._gt = {}                 # model name -> TransformStamped
-        subs = [message_filters.Subscriber(self, Image, '/camera/image',
-                                           callback_group=sensor_group),
-                message_filters.Subscriber(self, Image, '/camera/depth_image',
-                                           callback_group=sensor_group),
-                message_filters.Subscriber(self, CameraInfo, '/camera/camera_info',
-                                           callback_group=sensor_group)]
-        self._sync = message_filters.ApproximateTimeSynchronizer(subs, 5, 0.02)
-        self._sync.registerCallback(self._on_frame)
+        # The camera topics are only subscribed while a request is waiting for a frame:
+        # deserialising 2 MB of images at the camera rate costs a full CPU core in rclpy.
         self.create_subscription(TFMessage, '/pnp/gt_poses', self._on_gt, 50,
-                                 callback_group=sensor_group)
+                                 callback_group=self.sensor_group)
 
         self.pub = self.create_publisher(DetectedObjectArray, '/pnp/detections', 10)
         self.debug_pub = self.create_publisher(Image, '/pnp/perception/debug', 1)
@@ -141,14 +135,35 @@ class DetectorNode(Node):
     # ------------------------------------------------------------------ helpers
     def _wait_for_fresh_frame(self):
         request_stamp = self.get_clock().now()
+        with self._lock:
+            self._frame = None
+        subs = [message_filters.Subscriber(self, Image, '/camera/image',
+                                           callback_group=self.sensor_group),
+                message_filters.Subscriber(self, Image, '/camera/depth_image',
+                                           callback_group=self.sensor_group),
+                message_filters.Subscriber(self, CameraInfo, '/camera/camera_info',
+                                           callback_group=self.sensor_group)]
+        sync = message_filters.ApproximateTimeSynchronizer(subs, 5, 0.02)
+        sync.registerCallback(self._on_frame)
         deadline = time.monotonic() + self.get_parameter('request_timeout_s').value
-        while time.monotonic() < deadline:
-            with self._lock:
-                frame = self._frame
-            if frame is not None and Time.from_msg(frame[0].header.stamp) > request_stamp:
-                return frame
-            time.sleep(0.02)
-        return None
+        frame, first_stamp = None, None
+        try:
+            while time.monotonic() < deadline:
+                with self._lock:
+                    f = self._frame
+                if f is not None and Time.from_msg(f[0].header.stamp) > request_stamp:
+                    # The first frame after the (lazy) camera bridge connects can be
+                    # incomplete, so use the second fresh frame.
+                    if first_stamp is None:
+                        first_stamp = Time.from_msg(f[0].header.stamp)
+                    elif Time.from_msg(f[0].header.stamp) > first_stamp:
+                        frame = f
+                        break
+                time.sleep(0.02)
+        finally:
+            for s in subs:
+                self.destroy_subscription(s.sub)
+        return frame
 
     def _perceive(self, rgb_msg, depth_msg, info_msg) -> DetectedObjectArray:
         rgb = image_to_numpy(rgb_msg)

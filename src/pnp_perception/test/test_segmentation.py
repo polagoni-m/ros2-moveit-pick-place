@@ -116,3 +116,17 @@ def test_empty_table_gives_no_detections():
 ])
 def test_yaw_error_respects_symmetry(a, b, period, expected):
     assert seg.yaw_error(a, b, period) == pytest.approx(expected, abs=1e-9)
+
+
+def test_realistic_depth_noise_does_not_bias_height():
+    # 5 mm depth noise, as configured on the Gazebo RGB-D sensor
+    objs = [SynthObject('red', 'box', 0.45, 0.10, 0.3, (0.07, 0.045, 0.05)),
+            SynthObject('green', 'cylinder', 0.62, -0.15, 0.0, (0.05, 0.05, 0.07))]
+    rgb, depth = render(objs, K, T, depth_noise=0.005, seed=3)
+    est, plane, _ = seg.detect_objects(rgb, depth, K, T)
+    assert len(est) == 2
+    assert abs(plane.d) < 0.002 and plane.normal[2] > 0.9999
+    for o in objs:
+        e = _match(est, o)
+        assert e.size[2] == pytest.approx(o.size[2], abs=0.003)
+        assert np.linalg.norm(e.position[:2] - [o.x, o.y]) < 0.006

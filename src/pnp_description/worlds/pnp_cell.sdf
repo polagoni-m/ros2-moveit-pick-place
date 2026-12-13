@@ -118,7 +118,7 @@
         <publish_model_pose>true</publish_model_pose><publish_link_pose>false</publish_link_pose>
         <publish_nested_model_pose>false</publish_nested_model_pose><publish_visual_pose>false</publish_visual_pose>
         <publish_collision_pose>false</publish_collision_pose><publish_sensor_pose>false</publish_sensor_pose>
-        <use_pose_vector_msg>true</use_pose_vector_msg><update_frequency>30</update_frequency>
+        <use_pose_vector_msg>true</use_pose_vector_msg><update_frequency>20</update_frequency>
       </plugin>
       <pose>0.45 0.12 0.025 0 0 0.3</pose>
       <link name="link">
@@ -134,7 +134,7 @@
         <publish_model_pose>true</publish_model_pose><publish_link_pose>false</publish_link_pose>
         <publish_nested_model_pose>false</publish_nested_model_pose><publish_visual_pose>false</publish_visual_pose>
         <publish_collision_pose>false</publish_collision_pose><publish_sensor_pose>false</publish_sensor_pose>
-        <use_pose_vector_msg>true</use_pose_vector_msg><update_frequency>30</update_frequency>
+        <use_pose_vector_msg>true</use_pose_vector_msg><update_frequency>20</update_frequency>
       </plugin>
       <pose>0.58 0.10 0.0325 0 0 0</pose>
       <link name="link">
@@ -150,7 +150,7 @@
         <publish_model_pose>true</publish_model_pose><publish_link_pose>false</publish_link_pose>
         <publish_nested_model_pose>false</publish_nested_model_pose><publish_visual_pose>false</publish_visual_pose>
         <publish_collision_pose>false</publish_collision_pose><publish_sensor_pose>false</publish_sensor_pose>
-        <use_pose_vector_msg>true</use_pose_vector_msg><update_frequency>30</update_frequency>
+        <use_pose_vector_msg>true</use_pose_vector_msg><update_frequency>20</update_frequency>
       </plugin>
       <pose>0.55 -0.10 0.035 0 0 0</pose>
       <link name="link">
@@ -166,7 +166,7 @@
         <publish_model_pose>true</publish_model_pose><publish_link_pose>false</publish_link_pose>
         <publish_nested_model_pose>false</publish_nested_model_pose><publish_visual_pose>false</publish_visual_pose>
         <publish_collision_pose>false</publish_collision_pose><publish_sensor_pose>false</publish_sensor_pose>
-        <use_pose_vector_msg>true</use_pose_vector_msg><update_frequency>30</update_frequency>
+        <use_pose_vector_msg>true</use_pose_vector_msg><update_frequency>20</update_frequency>
       </plugin>
       <pose>0.42 -0.08 0.0225 0 0 -0.4</pose>
       <link name="link">

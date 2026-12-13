@@ -45,10 +45,10 @@ class SegmentationParams:
     roi_y: tuple = (-0.30, 0.30)
     roi_z: tuple = (-0.10, 0.40)
     ransac_iterations: int = 150
-    ransac_threshold: float = 0.004    # plane inlier distance [m]
+    ransac_threshold: float = 0.012    # plane inlier distance [m] (~2.5 sigma of depth noise)
     ransac_sample: int = 4000          # points sub-sampled for RANSAC
-    min_height: float = 0.008          # foreground: this far above the table plane [m]
-    top_band: float = 0.008            # points within this of the cluster top = top face [m]
+    min_height: float = 0.015          # foreground: this far above the table plane [m]
+    top_band: float = 0.012            # points within this of the top height = top face [m]
     min_pixels: int = 120              # smaller colour components are ignored
     cylinder_fill_max: float = 0.88    # hull_area / rect_area below this -> cylinder
     elongation_min: float = 1.15       # PCA axis ratio above this -> use PCA yaw
@@ -116,6 +116,9 @@ def fit_plane_ransac(pts: np.ndarray, iterations: int, threshold: float,
         if count > best_count:
             best_count, best_inliers = count, inliers
     plane = refine_plane(pts[best_inliers])
+    for _ in range(2):   # re-select inliers around the refined plane and refit
+        inliers = np.abs(plane.height(pts)) < threshold
+        plane = refine_plane(pts[inliers])
     inliers = np.abs(plane.height(pts)) < threshold
     return plane, inliers
 
@@ -228,8 +231,13 @@ def detect_objects(rgb: np.ndarray, depth: np.ndarray, K: np.ndarray,
             sel = labels == lab
             obj_pts = pts[sel]
             obj_h = height[sel]
-            top = float(np.percentile(obj_h, 95))
-            top_sel = obj_h > top - p.top_band
+            # Robust top height: a high percentile is biased upwards by depth noise, so
+            # take the median of the points near it (the top face), then select the
+            # top-face points symmetrically around that median.
+            coarse = float(np.percentile(obj_h, 95))
+            near_top = obj_h[obj_h > coarse - 2.0 * p.top_band]
+            top = float(np.median(near_top))
+            top_sel = np.abs(obj_h - top) < p.top_band
             top_pts = obj_pts[top_sel]
             if top_pts.shape[0] < 20:
                 continue
