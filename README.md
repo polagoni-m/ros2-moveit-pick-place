@@ -133,7 +133,7 @@ Docker (same steps as CI; `--build-arg BUILD_JOBS=N` raises compile parallelism,
 | `pnp_description` pytest | URDF/SRDF/controller/bridge/world consistency (e.g. every catalogue object has a pose publisher and a bridge entry) | CI |
 | `test_pick_place_launch.py` (launch_testing) | starts Gazebo, ros2_control, MoveIt, the detector and the task node headless; one perception-driven pick must end in the correct bin by Gazebo ground truth | local only (`-DPNP_INTEGRATION_TESTS=ON`) |
 
-`colcon test` reports **82 unit tests, 0 failures**. In a clean `ros:jazzy` container built from `docker/Dockerfile`, a slightly earlier commit with the same dependencies passed 81/81, along with the CI lint steps ([`results/ci_local_docker.txt`](results/ci_local_docker.txt)). The integration test passes locally in about 1 minute ([`results/integration_test.txt`](results/integration_test.txt)).
+`colcon test` reports **85 unit tests, 0 failures**. In a clean `ros:jazzy` container built from `docker/Dockerfile`, a slightly earlier commit with the same dependencies passed 81/81, along with the CI lint steps ([`results/ci_local_docker.txt`](results/ci_local_docker.txt)). The integration test passes locally in about 1 minute ([`results/integration_test.txt`](results/integration_test.txt)).
 
 ## Design decisions
 
