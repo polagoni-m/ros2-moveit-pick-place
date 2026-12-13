@@ -61,6 +61,24 @@ def test_match_detections_errors_and_symmetry():
     assert missed == ['obj_red_cyl'] and spurious == ['red_1']
 
 
+def test_scene_fault():
+    from types import SimpleNamespace as NS
+    ok = NS(success=True, message='SUCCESS', attempts=[1])
+    probe = NS(success=True, message='')
+    assert sc.scene_fault(ok, probe, False, []) is None
+    assert sc.scene_fault(None, probe, False, []) == 'run_task timed out'
+    # detection failed three times in a row: the task aborts and the scene is a fault
+    aborted = NS(success=False, message='FAILURE: detection failed 3 times in a row',
+                 attempts=[1])
+    assert 'detection failed 3 times' in sc.scene_fault(aborted, probe, False, ['obj_red_box'])
+    assert 'dead' in sc.scene_fault(ok, None, False, [])
+    assert 'failing' in sc.scene_fault(ok, NS(success=False, message='no frame'), False, [])
+    assert 'welded' in sc.scene_fault(ok, probe, True, [])
+    none = NS(success=True, message='SUCCESS', attempts=[])
+    assert 'wedged' in sc.scene_fault(none, probe, False, ['obj_red_box'])
+    assert sc.scene_fault(none, probe, False, []) is None
+
+
 def test_failure_taxonomy():
     assert sc.categorize_attempt('plan_pregrasp', None) == 'planning'
     assert sc.categorize_attempt('timeout', None) == 'timeout'

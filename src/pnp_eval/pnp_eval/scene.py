@@ -123,6 +123,30 @@ def match_detections(detections: list, gt: dict, cell: dict, max_dist: float = 0
     return matches, missed, spurious
 
 
+def scene_fault(res, probe, held: bool, on_table: list) -> str | None:
+    """Infrastructure fault of one evaluated scene, or None (pure function, unit-tested).
+
+    ``res``: the /pnp/run_task response (None = timed out); ``probe``: the detection
+    health-check response after the run (None = service dead or not answering);
+    ``held``: some object is still welded to the hand; ``on_table``: objects left on the table.
+    A task that ends with success=false (e.g. detection failed three times in a row) is a
+    fault too: the run was aborted, not finished.
+    """
+    if res is None:
+        return 'run_task timed out'
+    if not res.success:
+        return f'task aborted ({res.message})'
+    if probe is None:
+        return 'detection service dead or not answering after the run'
+    if not probe.success:
+        return f'detection failing after the run ({probe.message})'
+    if held:
+        return 'an object is still welded to the hand after the run (detach lost)'
+    if not res.attempts and on_table:
+        return 'task made no attempt with objects on the table (stack wedged)'
+    return None
+
+
 FAILURE_CATEGORY = {
     'grasp_generation': 'planning',
     'plan_pregrasp': 'planning',

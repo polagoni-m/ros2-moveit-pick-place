@@ -155,18 +155,9 @@ def run(args):
                 use_ground_truth=args.mode == 'oracle'), 10.0)
         except RuntimeError:
             probe = None
-        fault = None
-        if res is None:
-            fault = 'run_task timed out'
-        elif probe is None:
-            fault = 'detection service dead or not answering after the run'
-        elif not probe.success:
-            fault = f'detection failing after the run ({probe.message})'
-        elif any(sc.classify_final(k, final[k], cell) == 'held'
-                 for k in cell['objects'] if k in final):
-            fault = 'an object is still welded to the hand after the run (detach lost)'
-        elif not res.attempts and on_table:
-            fault = 'task made no attempt with objects on the table (stack wedged)'
+        held = any(sc.classify_final(k, final[k], cell) == 'held'
+                   for k in cell['objects'] if k in final)
+        fault = sc.scene_fault(res, probe, held, on_table)
         record = {
             'seed': seed, 'mode': args.mode, 'layout': layout,
             'initial': {k: v for k, v in initial.items() if k in cell['objects']},

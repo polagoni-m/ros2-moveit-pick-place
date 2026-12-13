@@ -25,7 +25,7 @@ case $COND in
   *) echo "unknown condition $COND"; exit 1 ;;
 esac
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID_OVERRIDE:-$DOMAIN}
-export GZ_PARTITION=pnp_eval_$COND
+export GZ_PARTITION=${GZ_PARTITION_OVERRIDE:-pnp_eval_$COND}
 export LIBGL_ALWAYS_SOFTWARE=1     # CPU (llvmpipe) rendering for the camera sensor
 set +u
 source /opt/ros/jazzy/setup.bash
