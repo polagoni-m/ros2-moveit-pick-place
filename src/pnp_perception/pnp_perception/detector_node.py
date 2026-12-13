@@ -19,6 +19,9 @@ import cv2
 from geometry_msgs.msg import TransformStamped
 import message_filters
 import numpy as np
+from pnp_interfaces.msg import DetectedObject, DetectedObjectArray
+from pnp_interfaces.srv import DetectObjects
+from pnp_perception import segmentation as seg
 import rclpy
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -28,10 +31,6 @@ from sensor_msgs.msg import CameraInfo, Image
 from tf2_msgs.msg import TFMessage
 import tf2_ros
 import yaml
-
-from pnp_interfaces.msg import DetectedObject, DetectedObjectArray
-from pnp_interfaces.srv import DetectObjects
-from pnp_perception import segmentation as seg
 
 
 def quat_to_matrix(q):

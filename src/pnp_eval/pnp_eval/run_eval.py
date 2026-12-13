@@ -19,6 +19,9 @@ import os
 import threading
 import time
 
+from pnp_eval import scene as sc
+from pnp_interfaces.msg import DetectedObjectArray
+from pnp_interfaces.srv import RunTask, SimAttach
 import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -26,10 +29,6 @@ from rclpy.node import Node
 from ros_gz_interfaces.msg import Entity
 from ros_gz_interfaces.srv import SetEntityPose
 from tf2_msgs.msg import TFMessage
-
-from pnp_eval import scene as sc
-from pnp_interfaces.msg import DetectedObjectArray
-from pnp_interfaces.srv import RunTask, SimAttach
 
 
 def yaw_of(q):
@@ -163,8 +162,9 @@ def run(args):
         with open(args.out, 'a') as f:
             f.write(json.dumps(record) + '\n')
         placed = sum(v == 'correct_bin' for v in record['outcome'].values())
-        print(f'[{args.mode}] seed {seed}: {placed}/{len(record["outcome"])} in correct bin, '
-              f'{len(record["attempts"])} attempts, {record["wall_time_s"]:.0f}s wall', flush=True)
+        n_obj, n_att = len(record['outcome']), len(record['attempts'])
+        print(f'[{args.mode}] seed {seed}: {placed}/{n_obj} in correct bin, {n_att} attempts, '
+              f"{record['wall_time_s']:.0f}s wall", flush=True)
         if res is None:
             print('run_task timed out; stopping so the stack can be restarted', flush=True)
             break

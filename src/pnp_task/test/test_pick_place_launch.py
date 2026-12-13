@@ -15,12 +15,11 @@ from launch.actions import IncludeLaunchDescription, SetEnvironmentVariable
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 import launch_testing
 import launch_testing.actions
+from pnp_eval import scene as sc
+from pnp_interfaces.srv import RunTask
 import pytest
 import rclpy
 from tf2_msgs.msg import TFMessage
-
-from pnp_eval import scene as sc
-from pnp_interfaces.srv import RunTask
 
 
 @pytest.mark.launch_test

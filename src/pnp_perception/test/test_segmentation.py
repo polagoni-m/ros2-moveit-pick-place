@@ -2,10 +2,9 @@
 import math
 
 import numpy as np
-import pytest
-
 from pnp_perception import segmentation as seg
 from pnp_perception.synthetic import intrinsics, look_down_pose, render, SynthObject
+import pytest
 
 K = intrinsics()
 T = look_down_pose()

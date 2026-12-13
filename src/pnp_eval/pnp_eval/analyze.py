@@ -217,10 +217,10 @@ def write_tables(res, out):
     lines += ['', 'Failing stage reported by the behaviour tree (per failed attempt):', '',
               '| Stage | ' + ' | '.join(conds) + ' |', '|---|' + '---|' * len(conds)]
     for stg in stages:
-        row(f'`{stg}`', lambda r, stg=stg: str(sum(not a['success'] and a['failure_stage'] == stg
-                                                  for a in r['attempt_rows'])))
-    lines += ['', 'Conditions: ' + '; '.join(f'**{c}** = {CONDITION_LABELS.get(c, c)}'
-                                              for c in conds) + '.']
+        row(f'`{stg}`', lambda r, stg=stg: str(sum(
+            not a['success'] and a['failure_stage'] == stg for a in r['attempt_rows'])))
+    labels = [f'**{c}** = {CONDITION_LABELS.get(c, c)}' for c in conds]
+    lines += ['', 'Conditions: ' + '; '.join(labels) + '.']
     with open(os.path.join(out, 'metrics.md'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
 
@@ -277,9 +277,8 @@ def plot(res, conds, out):
         r = res[c]
         lo, hi = r['sort_ci']
         ax.bar(i, 100 * r['sort_rate'], color=colors.get(c, '#555'), width=0.6)
-        ax.errorbar(i, 100 * r['sort_rate'], yerr=[[100 * (r['sort_rate'] - lo)],
-                                                  [100 * (hi - r['sort_rate'])]],
-                    color='k', capsize=4)
+        err = [[100 * (r['sort_rate'] - lo)], [100 * (hi - r['sort_rate'])]]
+        ax.errorbar(i, 100 * r['sort_rate'], yerr=err, color='k', capsize=4)
         ax.text(i, 100 * r['sort_rate'] + 2, f"{100 * r['sort_rate']:.1f} %", ha='center')
     ax.set_xticks(range(len(conds)), conds)
     ax.set_ylabel('objects in correct bin [%]')

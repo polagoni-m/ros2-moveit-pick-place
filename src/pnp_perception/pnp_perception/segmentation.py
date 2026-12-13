@@ -58,7 +58,7 @@ class SegmentationParams:
 
 @dataclass
 class ObjectEstimate:
-    id: str
+    id: str  # noqa: A003
     color: str
     shape: str                 # 'box' | 'cylinder'
     position: np.ndarray       # (3,) world, geometric centre

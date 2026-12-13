@@ -15,14 +15,13 @@ import time
 
 import numpy as np
 from PIL import Image as PILImage, ImageDraw
-import rclpy
-from rclpy.executors import MultiThreadedExecutor
-from sensor_msgs.msg import Image
-
 from pnp_eval import scene as sc
 from pnp_eval.run_eval import Evaluator
 from pnp_interfaces.msg import PickAttempt
 from pnp_interfaces.srv import RunTask
+import rclpy
+from rclpy.executors import MultiThreadedExecutor
+from sensor_msgs.msg import Image
 
 
 def main():
@@ -42,7 +41,7 @@ def main():
     rclpy.init()
     node = Evaluator(sc.load_cell(args.objects))
     frames, recording = [], threading.Event()
-    status = {'text': 'detecting'}
+    status = {'text': '-'}
 
     def on_image(msg):
         if not recording.is_set():
@@ -68,15 +67,15 @@ def main():
     time.sleep(1.0)
     recording.clear()
     ex.shutdown()
-    print(f'recorded {len(frames)} frames in {time.monotonic() - t0:.0f} s wall; '
-          f'{"no result" if res is None else f"{len(res.attempts)} attempts"}')
+    result = 'no result' if res is None else f'{len(res.attempts)} attempts'
+    print(f'recorded {len(frames)} frames in {time.monotonic() - t0:.0f} s wall; {result}')
     if not frames:
         raise SystemExit('no frames received on /demo_camera (launch with demo_camera:=true)')
 
     sim0 = frames[0][0]
     period = (frames[-1][0] - sim0) / max(1, len(frames) - 1)
     imgs = []
-    for stamp, arr, _ in frames:
+    for stamp, arr, text in frames:
         im = PILImage.fromarray(arr)
         h = int(im.height * args.width / im.width)
         im = im.resize((args.width, h), PILImage.LANCZOS)
@@ -84,6 +83,8 @@ def main():
         d.rectangle([0, 0, args.width, 16], fill=(0, 0, 0))
         d.text((4, 2), f'Gazebo sim  t={stamp - sim0:5.1f} s  ({args.speedup:.0f}x)  '
                f'seed {args.seed}, {args.mode}', fill=(255, 255, 255))
+        d.rectangle([0, h - 16, args.width, h], fill=(0, 0, 0))
+        d.text((4, h - 14), f'last cycle: {text}', fill=(255, 255, 255))
         imgs.append(im.convert('P', palette=PILImage.ADAPTIVE, colors=128))
     duration_ms = int(1000 * period / args.speedup)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)

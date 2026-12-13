@@ -2,9 +2,8 @@
 import math
 import os
 
-import pytest
-
 from pnp_eval import scene as sc
+import pytest
 
 CELL = sc.load_cell(os.path.join(os.path.dirname(__file__), '..', '..', 'pnp_description',
                                  'config', 'objects.yaml'))

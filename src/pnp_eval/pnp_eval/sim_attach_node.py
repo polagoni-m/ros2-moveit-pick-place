@@ -16,15 +16,14 @@ import math
 import threading
 import time
 
+from pnp_eval.scene import load_cell
+from pnp_interfaces.srv import SimAttach
 import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import Empty
 from tf2_msgs.msg import TFMessage
-
-from pnp_eval.scene import load_cell
-from pnp_interfaces.srv import SimAttach
 
 
 class SimAttachNode(Node):

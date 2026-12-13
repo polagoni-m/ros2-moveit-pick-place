@@ -1,5 +1,5 @@
-"""Full stack: Gazebo cell + ros2_control, MoveIt 2 move_group, RGB-D detector,
-sim grasp-attach helper and the behaviour-tree task node.
+"""
+Full stack: Gazebo cell, ros2_control, MoveIt 2, detector, attach helper and task node.
 
   ros2 launch pnp_task pick_place.launch.py                # headless
   ros2 launch pnp_task pick_place.launch.py headless:=false rviz:=true
@@ -44,8 +44,8 @@ def generate_launch_description():
                     mc.robot_description_kinematics, mc.joint_limits,
                     os.path.join(task_share, 'config', 'task.yaml'),
                     {'use_sim_time': True, 'objects_file': objects,
-                     'use_sim_attach': ParameterValue(LaunchConfiguration('sim_attach'),
-                                                     value_type=bool)}])
+                     'use_sim_attach': ParameterValue(
+                         LaunchConfiguration('sim_attach'), value_type=bool)}])
 
     return LaunchDescription([
         DeclareLaunchArgument('headless', default_value='true'),

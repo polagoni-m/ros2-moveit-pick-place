@@ -1,7 +1,10 @@
-"""Tiny analytic RGB-D renderer for unit tests: a pinhole camera above a table with
-upright boxes and cylinders. Ray casting is exact (slab test for boxes, quadratic for
-cylinders), so tests can compare estimated poses against known ground truth without
-Gazebo."""
+"""
+Tiny analytic RGB-D renderer for unit tests.
+
+A pinhole camera above a table with upright boxes and cylinders. Ray casting is exact
+(slab test for boxes, quadratic for cylinders), so tests can compare estimated poses
+against known ground truth without Gazebo.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -36,7 +39,8 @@ def look_down_pose(x=0.5, y=0.0, z=1.0, tilt=0.0):
     """World <- optical frame transform for a camera above (x, y, z) looking down.
 
     Optical frame: z forward (down), x right, y down in the image. ``tilt`` rotates the
-    camera about the world y axis (positive tilts the view towards +x)."""
+    camera about the world y axis (positive tilts the view towards +x).
+    """
     # optical z -> world -z, optical x -> world -y, optical y -> world -x
     R = np.array([[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]])
     c, s = math.cos(tilt), math.sin(tilt)
