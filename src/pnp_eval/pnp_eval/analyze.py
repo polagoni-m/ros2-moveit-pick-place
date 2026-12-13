@@ -4,6 +4,11 @@
 
 Reads every ``<condition>.jsonl`` in --raw (one line per scene, written by run_eval) and
 writes metrics.md / metrics.csv, per-object and per-attempt CSVs and PNG plots.
+
+An optional ``annotations.json`` in --raw marks scenes as infrastructure faults after the
+fact (each entry: condition, seed, stack_fault, fault_reason, evidence). It only changes the
+*cause label* of unsorted objects; every scene stays in every rate, and each annotation is
+listed in metrics.md.
 """
 import argparse
 import csv
@@ -160,7 +165,22 @@ def fmt(v, d=1):
     return '–' if v is None or (isinstance(v, float) and math.isnan(v)) else f'{v:.{d}f}'
 
 
-def write_tables(res, out):
+def apply_annotations(scenes, cond, annotations):
+    """Mark annotated scenes as stack faults (in place); return the annotations used."""
+    used = []
+    by_seed = {s['seed']: s for s in scenes}
+    for a in annotations:
+        if a['condition'] != cond or a['seed'] not in by_seed:
+            continue
+        s = by_seed[a['seed']]
+        if a.get('stack_fault') and not s.get('stack_fault'):
+            s['stack_fault'] = True
+            s['fault_reason'] = a['fault_reason']
+            used.append(a)
+    return used
+
+
+def write_tables(res, out, annotations=()):
     conds = [c for c in ('perception', 'oracle', 'friction') if c in res] + \
         [c for c in res if c not in ('perception', 'oracle', 'friction')]
     lines = ['# Pick-and-place evaluation (Gazebo Harmonic simulation)', '',
@@ -230,6 +250,12 @@ def write_tables(res, out):
             not a['success'] and a['failure_stage'] == stg for a in r['attempt_rows'])))
     labels = [f'**{c}** = {CONDITION_LABELS.get(c, c)}' for c in conds]
     lines += ['', 'Conditions: ' + '; '.join(labels) + '.']
+    if annotations:
+        lines += ['', '## Annotations (results/raw/annotations.json)', '',
+                  'Scenes relabelled as infrastructure faults after the run. They stay in '
+                  'every rate; only the cause of their unsorted objects changes.', '']
+        lines += [f"- {a['condition']} seed {a['seed']}: {a['fault_reason']} "
+                  f"(evidence: {a['evidence']})" for a in annotations]
     with open(os.path.join(out, 'metrics.md'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
 
@@ -353,12 +379,18 @@ def main():
     cell = sc.load_cell(args.objects)
     os.makedirs(args.out, exist_ok=True)
     res = {}
+    annotations, used = [], []
+    ann_path = os.path.join(args.raw, 'annotations.json')
+    if os.path.exists(ann_path):
+        with open(ann_path) as f:
+            annotations = json.load(f)
     for path in sorted(glob.glob(os.path.join(args.raw, '*.jsonl'))):
         cond = os.path.splitext(os.path.basename(path))[0]
         with open(path) as f:
             scenes = [json.loads(line) for line in f if line.strip()]
+        used += apply_annotations(scenes, cond, annotations)
         res[cond] = analyze_condition(scenes, cell)
-    conds = write_tables(res, args.out)
+    conds = write_tables(res, args.out, used)
     plot(res, conds, args.out)
     for c in conds:
         r = res[c]
