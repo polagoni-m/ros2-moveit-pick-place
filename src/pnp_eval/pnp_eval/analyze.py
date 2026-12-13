@@ -235,7 +235,7 @@ def write_tables(res, out):
 
     keys = ['scenes', 'objects', 'placed', 'sort_rate', 'first_try_rate', 'scenes_all_sorted',
             'attempts', 'picked', 'pick_rate', 'place_ok', 'place_rate', 'shape_acc',
-            'missed', 'spurious']
+            'missed', 'spurious', 'escapes', 'faults']
     with open(os.path.join(out, 'metrics.csv'), 'w', newline='') as f:
         w = csv.writer(f)
         w.writerow(['condition'] + keys + ['sort_ci_lo', 'sort_ci_hi'] +
