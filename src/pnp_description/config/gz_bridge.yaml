@@ -1,0 +1,95 @@
+# ros_gz_bridge topics/services for the pick-and-place cell.
+- ros_topic_name: "/clock"
+  gz_topic_name: "/clock"
+  ros_type_name: "rosgraph_msgs/msg/Clock"
+  gz_type_name: "gz.msgs.Clock"
+  direction: GZ_TO_ROS
+
+# Overhead RGB-D camera (colour and depth are pixel-aligned, same intrinsics).
+- ros_topic_name: "/camera/image"
+  gz_topic_name: "/camera/image"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/camera/depth_image"
+  gz_topic_name: "/camera/depth_image"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/camera/camera_info"
+  gz_topic_name: "/camera/camera_info"
+  ros_type_name: "sensor_msgs/msg/CameraInfo"
+  gz_type_name: "gz.msgs.CameraInfo"
+  direction: GZ_TO_ROS
+
+# Simulator ground truth: one PosePublisher per object (frame_id = world, child_frame_id =
+# model name). Used ONLY by the oracle baseline, the evaluator and the sim_attach helper;
+# never by the perception pipeline.
+- ros_topic_name: "/pnp/gt_poses"
+  gz_topic_name: "/model/obj_red_box/pose"
+  ros_type_name: "tf2_msgs/msg/TFMessage"
+  gz_type_name: "gz.msgs.Pose_V"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/pnp/gt_poses"
+  gz_topic_name: "/model/obj_red_cyl/pose"
+  ros_type_name: "tf2_msgs/msg/TFMessage"
+  gz_type_name: "gz.msgs.Pose_V"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/pnp/gt_poses"
+  gz_topic_name: "/model/obj_green_cyl/pose"
+  ros_type_name: "tf2_msgs/msg/TFMessage"
+  gz_type_name: "gz.msgs.Pose_V"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/pnp/gt_poses"
+  gz_topic_name: "/model/obj_blue_cube/pose"
+  ros_type_name: "tf2_msgs/msg/TFMessage"
+  gz_type_name: "gz.msgs.Pose_V"
+  direction: GZ_TO_ROS
+
+# Teleport objects when a new random scene is set up.
+- service_name: "/world/pnp/set_pose"
+  ros_type_name: "ros_gz_interfaces/srv/SetEntityPose"
+  gz_req_type_name: "gz.msgs.Pose"
+  gz_rep_type_name: "gz.msgs.Boolean"
+
+# Grasp-stabilisation fixed joints (DetachableJoint system), see the URDF.
+- ros_topic_name: "/pnp/sim/attach/obj_red_box"
+  gz_topic_name: "/pnp/sim/attach/obj_red_box"
+  ros_type_name: "std_msgs/msg/Empty"
+  gz_type_name: "gz.msgs.Empty"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/pnp/sim/detach/obj_red_box"
+  gz_topic_name: "/pnp/sim/detach/obj_red_box"
+  ros_type_name: "std_msgs/msg/Empty"
+  gz_type_name: "gz.msgs.Empty"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/pnp/sim/attach/obj_red_cyl"
+  gz_topic_name: "/pnp/sim/attach/obj_red_cyl"
+  ros_type_name: "std_msgs/msg/Empty"
+  gz_type_name: "gz.msgs.Empty"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/pnp/sim/detach/obj_red_cyl"
+  gz_topic_name: "/pnp/sim/detach/obj_red_cyl"
+  ros_type_name: "std_msgs/msg/Empty"
+  gz_type_name: "gz.msgs.Empty"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/pnp/sim/attach/obj_green_cyl"
+  gz_topic_name: "/pnp/sim/attach/obj_green_cyl"
+  ros_type_name: "std_msgs/msg/Empty"
+  gz_type_name: "gz.msgs.Empty"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/pnp/sim/detach/obj_green_cyl"
+  gz_topic_name: "/pnp/sim/detach/obj_green_cyl"
+  ros_type_name: "std_msgs/msg/Empty"
+  gz_type_name: "gz.msgs.Empty"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/pnp/sim/attach/obj_blue_cube"
+  gz_topic_name: "/pnp/sim/attach/obj_blue_cube"
+  ros_type_name: "std_msgs/msg/Empty"
+  gz_type_name: "gz.msgs.Empty"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/pnp/sim/detach/obj_blue_cube"
+  gz_topic_name: "/pnp/sim/detach/obj_blue_cube"
+  ros_type_name: "std_msgs/msg/Empty"
+  gz_type_name: "gz.msgs.Empty"
+  direction: ROS_TO_GZ

@@ -1,0 +1,6 @@
+# Run object detection on the newest RGB-D frame captured after the request arrived.
+bool use_ground_truth   # oracle baseline: return simulator poses instead of perception output
+---
+bool success
+string message
+DetectedObjectArray detections

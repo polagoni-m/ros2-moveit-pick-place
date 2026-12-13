@@ -1,0 +1,21 @@
+# Object catalogue and bin layout for the work cell.
+# Single source of truth for: the oracle detector (ground-truth baseline), the scene
+# randomiser, the evaluator and the sim_attach helper. Must match worlds/pnp_cell.sdf
+# (a unit test checks this).
+objects:
+  obj_red_box:   {color: red,   shape: box,      size: [0.070, 0.045, 0.050]}
+  obj_red_cyl:   {color: red,   shape: cylinder, size: [0.044, 0.044, 0.065]}   # diameter, diameter, height
+  obj_green_cyl: {color: green, shape: cylinder, size: [0.050, 0.050, 0.070]}
+  obj_blue_cube: {color: blue,  shape: box,      size: [0.045, 0.045, 0.045]}
+
+# Bin centres on the table (z = 0 is the table top). Inner opening is square.
+bins:
+  red:   {center: [0.15, -0.45], inner_size: 0.16, wall_height: 0.05}
+  green: {center: [0.42, -0.45], inner_size: 0.16, wall_height: 0.05}
+  blue:  {center: [0.30,  0.45], inner_size: 0.16, wall_height: 0.05}
+
+# Region of the table the scene randomiser draws object positions from (m, world frame).
+spawn_region:
+  x: [0.38, 0.62]
+  y: [-0.20, 0.20]
+  min_separation: 0.11   # centre-to-centre

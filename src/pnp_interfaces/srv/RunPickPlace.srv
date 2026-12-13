@@ -1,0 +1,5 @@
+# Run one detect -> grasp -> place cycle of the behaviour tree.
+bool use_ground_truth   # oracle baseline for perception
+bool use_pilz_lin       # true: Pilz LIN for approach/lift; false: OMPL for every motion
+---
+PickAttempt attempt

@@ -1,0 +1,186 @@
+<?xml version="1.0"?>
+<!--
+  Franka Emika Panda arm + hand for Gazebo Harmonic and ros2_control.
+  Kinematics, joint limits and meshes come from moveit_resources_panda_description (BSD).
+  Inertial parameters are simplified approximations added here so the model can be
+  simulated (the upstream MoveIt URDF has no inertials). They are not identified values.
+-->
+<robot name="panda" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="controllers_file" default="$(find pnp_description)/config/ros2_controllers.yaml"/>
+  <xacro:arg name="sim" default="true"/>
+  <xacro:property name="mesh" value="package://moveit_resources_panda_description/meshes"/>
+
+  <xacro:macro name="inertial" params="m x y z ixx iyy izz">
+    <inertial>
+      <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+      <mass value="${m}"/>
+      <inertia ixx="${ixx}" ixy="0" ixz="0" iyy="${iyy}" iyz="0" izz="${izz}"/>
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="arm_link" params="n m x y z ixx iyy izz">
+    <link name="panda_link${n}">
+      <visual><geometry><mesh filename="${mesh}/visual/link${n}.dae"/></geometry></visual>
+      <collision><geometry><mesh filename="${mesh}/collision/link${n}.stl"/></geometry></collision>
+      <xacro:inertial m="${m}" x="${x}" y="${y}" z="${z}" ixx="${ixx}" iyy="${iyy}" izz="${izz}"/>
+    </link>
+  </xacro:macro>
+
+  <xacro:macro name="arm_joint" params="n parent xyz rpy lower upper effort vel">
+    <joint name="panda_joint${n}" type="revolute">
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+      <parent link="${parent}"/>
+      <child link="panda_link${n}"/>
+      <axis xyz="0 0 1"/>
+      <limit effort="${effort}" lower="${lower}" upper="${upper}" velocity="${vel}"/>
+      <dynamics damping="1.0" friction="0.0"/>
+    </joint>
+  </xacro:macro>
+
+  <link name="world"/>
+  <joint name="world_to_base" type="fixed">
+    <parent link="world"/>
+    <child link="panda_link0"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <xacro:arm_link n="0" m="2.9" x="-0.025" y="0" z="0.06" ixx="0.008" iyy="0.010" izz="0.010"/>
+  <xacro:arm_link n="1" m="2.7" x="0" y="-0.03" z="-0.07" ixx="0.016" iyy="0.016" izz="0.006"/>
+  <xacro:arm_link n="2" m="2.7" x="0" y="-0.07" z="0.03" ixx="0.016" iyy="0.006" izz="0.016"/>
+  <xacro:arm_link n="3" m="2.4" x="0.04" y="0.02" z="-0.05" ixx="0.010" iyy="0.010" izz="0.005"/>
+  <xacro:arm_link n="4" m="2.4" x="-0.04" y="0.05" z="0.02" ixx="0.010" iyy="0.005" izz="0.010"/>
+  <xacro:arm_link n="5" m="2.7" x="0" y="0.04" z="-0.11" ixx="0.025" iyy="0.023" izz="0.006"/>
+  <xacro:arm_link n="6" m="1.5" x="0.06" y="-0.01" z="0.01" ixx="0.003" iyy="0.004" izz="0.005"/>
+  <xacro:arm_link n="7" m="0.5" x="0.01" y="0.01" z="0.08" ixx="0.001" iyy="0.001" izz="0.001"/>
+
+  <xacro:arm_joint n="1" parent="panda_link0" xyz="0 0 0.333" rpy="0 0 0" lower="-2.9671" upper="2.9671" effort="87" vel="2.3925"/>
+  <xacro:arm_joint n="2" parent="panda_link1" xyz="0 0 0" rpy="-1.57079632679 0 0" lower="-1.8326" upper="1.8326" effort="87" vel="2.3925"/>
+  <xacro:arm_joint n="3" parent="panda_link2" xyz="0 -0.316 0" rpy="1.57079632679 0 0" lower="-2.9671" upper="2.9671" effort="87" vel="2.3925"/>
+  <xacro:arm_joint n="4" parent="panda_link3" xyz="0.0825 0 0" rpy="1.57079632679 0 0" lower="-3.1416" upper="0.0873" effort="87" vel="2.3925"/>
+  <xacro:arm_joint n="5" parent="panda_link4" xyz="-0.0825 0.384 0" rpy="-1.57079632679 0 0" lower="-2.9671" upper="2.9671" effort="12" vel="2.8710"/>
+  <xacro:arm_joint n="6" parent="panda_link5" xyz="0 0 0" rpy="1.57079632679 0 0" lower="-0.0873" upper="3.8223" effort="12" vel="2.8710"/>
+  <xacro:arm_joint n="7" parent="panda_link6" xyz="0.088 0 0" rpy="1.57079632679 0 0" lower="-2.9671" upper="2.9671" effort="12" vel="2.8710"/>
+
+  <link name="panda_link8"/>
+  <joint name="panda_joint8" type="fixed">
+    <origin xyz="0 0 0.107" rpy="0 0 0"/>
+    <parent link="panda_link7"/>
+    <child link="panda_link8"/>
+  </joint>
+
+  <link name="panda_hand">
+    <visual><geometry><mesh filename="${mesh}/visual/hand.dae"/></geometry></visual>
+    <collision><geometry><mesh filename="${mesh}/collision/hand.stl"/></geometry></collision>
+    <xacro:inertial m="0.73" x="0" y="0" z="0.03" ixx="0.0025" iyy="0.0005" izz="0.0023"/>
+  </link>
+  <joint name="panda_hand_joint" type="fixed">
+    <parent link="panda_link8"/>
+    <child link="panda_hand"/>
+    <origin xyz="0 0 0" rpy="0 0 -0.785398163397"/>
+  </joint>
+
+  <!-- Tool centre point between the finger pads (used for grasp poses and TF) -->
+  <link name="panda_tcp"/>
+  <joint name="panda_tcp_joint" type="fixed">
+    <parent link="panda_hand"/>
+    <child link="panda_tcp"/>
+    <origin xyz="0 0 0.1034" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Finger collision geometry is simplified to two boxes per finger (body + pad), used
+       by both Gazebo and MoveIt. Box-box contacts are far more stable in DART than the
+       upstream finger mesh. Visuals keep the original mesh. -->
+  <link name="panda_leftfinger">
+    <visual><geometry><mesh filename="${mesh}/visual/finger.dae"/></geometry></visual>
+    <collision name="body"><origin xyz="0 0.0105 0.017" rpy="0 0 0"/><geometry><box size="0.021 0.017 0.034"/></geometry></collision>
+    <collision name="pad"><origin xyz="0 0.005 0.044" rpy="0 0 0"/><geometry><box size="0.018 0.010 0.020"/></geometry></collision>
+    <xacro:inertial m="0.015" x="0" y="0.01" z="0.02" ixx="2.4e-6" iyy="2.4e-6" izz="7.5e-7"/>
+  </link>
+  <link name="panda_rightfinger">
+    <visual><origin xyz="0 0 0" rpy="0 0 3.14159265359"/><geometry><mesh filename="${mesh}/visual/finger.dae"/></geometry></visual>
+    <collision name="body"><origin xyz="0 -0.0105 0.017" rpy="0 0 0"/><geometry><box size="0.021 0.017 0.034"/></geometry></collision>
+    <collision name="pad"><origin xyz="0 -0.005 0.044" rpy="0 0 0"/><geometry><box size="0.018 0.010 0.020"/></geometry></collision>
+    <xacro:inertial m="0.015" x="0" y="-0.01" z="0.02" ixx="2.4e-6" iyy="2.4e-6" izz="7.5e-7"/>
+  </link>
+  <!-- Both fingers are commanded explicitly (no URDF mimic) so the gripper works
+       identically in gz_ros2_control and in MoveIt. -->
+  <joint name="panda_finger_joint1" type="prismatic">
+    <parent link="panda_hand"/>
+    <child link="panda_leftfinger"/>
+    <origin xyz="0 0 0.0584" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="20" lower="0.0" upper="0.04" velocity="0.2"/>
+    <dynamics damping="0.5"/>
+  </joint>
+  <joint name="panda_finger_joint2" type="prismatic">
+    <parent link="panda_hand"/>
+    <child link="panda_rightfinger"/>
+    <origin xyz="0 0 0.0584" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit effort="20" lower="0.0" upper="0.04" velocity="0.2"/>
+    <dynamics damping="0.5"/>
+  </joint>
+
+  <ros2_control name="PandaGazebo" type="system">
+    <hardware>
+      <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+    </hardware>
+    <xacro:macro name="ctrl_joint" params="name init">
+      <joint name="${name}">
+        <command_interface name="position"/>
+        <state_interface name="position"><param name="initial_value">${init}</param></state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+    </xacro:macro>
+    <xacro:ctrl_joint name="panda_joint1" init="0.0"/>
+    <xacro:ctrl_joint name="panda_joint2" init="-0.785"/>
+    <xacro:ctrl_joint name="panda_joint3" init="0.0"/>
+    <xacro:ctrl_joint name="panda_joint4" init="-2.356"/>
+    <xacro:ctrl_joint name="panda_joint5" init="0.0"/>
+    <xacro:ctrl_joint name="panda_joint6" init="1.571"/>
+    <xacro:ctrl_joint name="panda_joint7" init="0.785"/>
+    <xacro:ctrl_joint name="panda_finger_joint1" init="0.035"/>
+    <xacro:ctrl_joint name="panda_finger_joint2" init="0.035"/>
+  </ros2_control>
+
+  <gazebo>
+    <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+      <parameters>$(arg controllers_file)</parameters>
+    </plugin>
+  </gazebo>
+
+  <!-- High-friction finger pads -->
+  <gazebo reference="panda_leftfinger">
+    <mu1>1.5</mu1><mu2>1.5</mu2>
+  </gazebo>
+  <gazebo reference="panda_rightfinger">
+    <mu1>1.5</mu1><mu2>1.5</mu2>
+  </gazebo>
+
+  <!--
+    Grasp stabilisation (simulation workaround, disclosed in the README):
+    after the fingers have physically closed on an object and the measured finger opening
+    confirms that something of the expected width is between them, the sim_attach node asks
+    Gazebo for a fixed joint between the hand and that object (gz DetachableJoint system).
+    Without it, friction-only grasps in DART slip during fast transport. Fixed joints are
+    lumped on URDF->SDF conversion, so the hand lives in panda_link7.
+    The object list must match config/objects.yaml.
+  -->
+  <xacro:macro name="detachable" params="name">
+    <gazebo>
+      <plugin filename="gz-sim-detachable-joint-system" name="gz::sim::systems::DetachableJoint">
+        <parent_link>panda_link7</parent_link>
+        <child_model>${name}</child_model>
+        <child_link>link</child_link>
+        <attach_topic>/pnp/sim/attach/${name}</attach_topic>
+        <detach_topic>/pnp/sim/detach/${name}</detach_topic>
+        <output_topic>/pnp/sim/state/${name}</output_topic>
+        <suppress_child_warning>true</suppress_child_warning>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+  <xacro:detachable name="obj_red_box"/>
+  <xacro:detachable name="obj_red_cyl"/>
+  <xacro:detachable name="obj_green_cyl"/>
+  <xacro:detachable name="obj_blue_cube"/>
+</robot>
