@@ -21,7 +21,7 @@ import time
 
 from pnp_eval import scene as sc
 from pnp_interfaces.msg import DetectedObjectArray
-from pnp_interfaces.srv import RunTask, SimAttach
+from pnp_interfaces.srv import DetectObjects, RunTask, SimAttach
 import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -60,6 +60,8 @@ class Evaluator(Node):
                                            callback_group=self.group)
         self.run_task = self.create_client(RunTask, '/pnp/run_task', callback_group=self.group)
         self.attach = self.create_client(SimAttach, '/pnp/sim/attach', callback_group=self.group)
+        self.detect_client = self.create_client(DetectObjects, '/pnp/detect_objects',
+                                                callback_group=self.group)
 
     def _on_gt(self, msg):
         with self._lock:
@@ -138,18 +140,24 @@ def run(args):
         final = node.snapshot()
         on_table = [k for k in cell['objects']
                     if k in final and sc.classify_final(k, final[k], cell) == 'table']
-        if res is not None and not res.attempts and on_table:
-            # The task gave up without trying a single pick although objects are still on
-            # the table: the stack is wedged (e.g. the arm is stuck in a collision state).
-            # Do not record the seed; log the fault and let run_eval.sh restart the stack.
-            with open(args.out + '.faults', 'a') as f:
-                f.write(json.dumps({'seed': seed, 'mode': args.mode,
-                                    'task_message': res.message,
-                                    'wall_time': time.time()}) + '\n')
-            print(f'[{args.mode}] seed {seed}: stack fault (no attempt made, '
-                  f'{len(on_table)} objects on the table); stopping so the stack can be '
-                  'restarted', flush=True)
-            break
+        # Health check after every scene: the detection service must still answer (a cheap
+        # ground-truth request; a dead or hung detector fails it).
+        detections = list(node.detection_log)   # before the probe adds its own result
+        try:
+            probe = node.call(node.detect_client,
+                              DetectObjects.Request(use_ground_truth=True), 10.0)
+        except RuntimeError:
+            probe = None
+        fault = None
+        if res is None:
+            fault = 'run_task timed out'
+        elif probe is None:
+            fault = 'detection service dead or not answering after the run'
+        elif any(sc.classify_final(k, final[k], cell) == 'held'
+                 for k in cell['objects'] if k in final):
+            fault = 'an object is still welded to the hand after the run (detach lost)'
+        elif not res.attempts and on_table:
+            fault = 'task made no attempt with objects on the table (stack wedged)'
         record = {
             'seed': seed, 'mode': args.mode, 'layout': layout,
             'initial': {k: v for k, v in initial.items() if k in cell['objects']},
@@ -172,7 +180,12 @@ def run(args):
                 'measured_grasp_width_m': a.measured_grasp_width_m,
                 'escapes': a.escapes,
                 'target': det_to_dict(a.target)} for a in res.attempts],
-            'detections': node.detection_log,
+            'detections': detections,
+            # Infrastructure faults are recorded, never dropped: the scene counts like any
+            # other (its unsorted objects get the cause 'stack fault') and the stack is
+            # restarted before the next seed.
+            'stack_fault': fault is not None,
+            'fault_reason': fault or '',
         }
         with open(args.out, 'a') as f:
             f.write(json.dumps(record) + '\n')
@@ -180,8 +193,9 @@ def run(args):
         n_obj, n_att = len(record['outcome']), len(record['attempts'])
         print(f'[{args.mode}] seed {seed}: {placed}/{n_obj} in correct bin, {n_att} attempts, '
               f"{record['wall_time_s']:.0f}s wall", flush=True)
-        if res is None:
-            print('run_task timed out; stopping so the stack can be restarted', flush=True)
+        if fault:
+            print(f'[{args.mode}] seed {seed}: stack fault ({fault}); stopping so the stack '
+                  'can be restarted', flush=True)
             break
     ex.shutdown()
     rclpy.try_shutdown()

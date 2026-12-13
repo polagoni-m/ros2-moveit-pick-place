@@ -7,9 +7,9 @@
 #
 # Each condition gets its own ROS_DOMAIN_ID and GZ_PARTITION, so several can run in
 # parallel. Results are appended to results/raw/<condition>.jsonl (resumable: finished
-# seeds are skipped). If a scene times out, or the task gives up without attempting a
-# pick (a wedged stack, logged to <condition>.jsonl.faults), the stack is restarted and the
-# run resumes from that seed.
+# seeds are skipped). After an infrastructure fault (scene timeout, detection service dead
+# or hung, or the task giving up with objects still on the table) the scene is recorded
+# with stack_fault=true, never dropped, and the stack is restarted for the next seed.
 set -u
 COND=${1:?condition: perception|oracle|friction}
 SEEDS=${2:-0:50}

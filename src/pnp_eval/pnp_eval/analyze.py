@@ -21,7 +21,8 @@ CONDITION_LABELS = {
     'oracle': 'Ground-truth poses (oracle, fixed-joint grasp assist)',
     'friction': 'RGB-D perception, friction-only grasps (no assist)',
 }
-TAXONOMY = ['perception', 'planning', 'grasp', 'slip/drop', 'timeout', 'not attempted', 'other']
+TAXONOMY = ['perception', 'planning', 'grasp', 'slip/drop', 'timeout', 'stack fault',
+            'not attempted', 'other']
 
 
 def wilson(k, n, z=1.96):
@@ -64,7 +65,7 @@ def attempt_model(attempt, scene):
     return None, None
 
 
-def analyze_condition(scenes, cell, faults=0):
+def analyze_condition(scenes, cell):
     objects, attempts, first_dets = [], [], []
     for s in scenes:
         if s['detections']:
@@ -85,6 +86,9 @@ def analyze_condition(scenes, cell, faults=0):
             tries = per_model_attempts.get(model, [])
             if outcome == 'correct_bin':
                 cause = ''
+            elif s.get('stack_fault'):
+                # infrastructure fault during the scene (process died/hung, stack wedged)
+                cause = 'stack fault'
             elif s['task_timeout']:
                 cause = 'timeout'
             elif outcome == 'wrong_bin':
@@ -124,7 +128,8 @@ def analyze_condition(scenes, cell, faults=0):
     att_causes = {c: sum(a['category'] == c for a in attempts if not a['success'])
                   for c in TAXONOMY}
     return {
-        'faults': faults, 'escapes': sum(a.get('escapes', 0) for a in attempts),
+        'faults': sum(bool(s.get('stack_fault')) for s in scenes),
+        'escapes': sum(a.get('escapes', 0) for a in attempts),
         'scenes': len(scenes), 'objects': n_obj, 'placed': placed,
         'sort_rate': placed / n_obj if n_obj else float('nan'),
         'sort_ci': wilson(placed, n_obj),
@@ -192,7 +197,8 @@ def write_tables(res, out):
     row('Perception service time, ms (median)', lambda r: fmt(r['perception_ms']['median'], 0))
     row('Scene time (all objects), sim s (median)', lambda r: fmt(r['scene_time']['median']))
     row('Escape moves (retreat blocked, backed out unchecked)', lambda r: str(r['escapes']))
-    row('Stack restarts (wedged run, seed re-run)', lambda r: str(r['faults']))
+    row('Scenes with an infrastructure fault (kept in all rates; stack restarted)',
+        lambda r: str(r['faults']))
     lines += ['', '## Pose estimation error (first detection of every scene, vs ground truth)',
               '', '| Metric | ' + ' | '.join(conds) + ' |', '|---|' + '---|' * len(conds)]
     row('Matched detections', lambda r: str(r['n_dets']))
@@ -293,7 +299,8 @@ def plot(res, conds, out):
 
     fig, ax = plt.subplots(figsize=(6.4, 3.6))
     bottom = [0] * len(conds)
-    palette = ['#2a6fdb', '#d9822b', '#c23b3b', '#8e44ad', '#555555', '#aaaaaa', '#2c9c5a']
+    palette = ['#2a6fdb', '#d9822b', '#c23b3b', '#8e44ad', '#555555', '#e0b000', '#aaaaaa',
+               '#2c9c5a']
     for k, cause in enumerate(TAXONOMY):
         vals = [res[c]['causes'][cause] for c in conds]
         if sum(vals) == 0:
@@ -350,11 +357,7 @@ def main():
         cond = os.path.splitext(os.path.basename(path))[0]
         with open(path) as f:
             scenes = [json.loads(line) for line in f if line.strip()]
-        faults = 0
-        if os.path.exists(path + '.faults'):
-            with open(path + '.faults') as f:
-                faults = sum(1 for line in f if line.strip())
-        res[cond] = analyze_condition(scenes, cell, faults)
+        res[cond] = analyze_condition(scenes, cell)
     conds = write_tables(res, args.out)
     plot(res, conds, args.out)
     for c in conds:
