@@ -7,7 +7,7 @@ bool success                       # behaviour tree reached the end of PickAndPl
 string failure_stage               # "" on success, otherwise the first failing stage:
                                    # grasp_generation | plan_pregrasp | approach | grasp_empty |
                                    # grasp_width | retreat | plan_place | place_lower |
-                                   # timeout
+                                   # release | timeout
 float64 planning_time_s            # summed MoveIt planning time in this cycle
 float64 perception_time_s          # time spent in the detect service for this cycle
 float64 cycle_time_s               # sim time from the detection request to the end of the cycle

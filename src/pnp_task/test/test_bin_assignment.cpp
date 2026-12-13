@@ -39,20 +39,24 @@ TEST(BinAssignment, ColourMapsToItsBin)
 
 TEST(BinAssignment, SlotsAreDistinctAndInsideTheBin)
 {
-  BinAssigner a(cellBins(), 0.035);
+  BinAssigner a(cellBins());
   std::vector<Eigen::Vector2d> slots;
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < 4; ++i) {
     slots.push_back(*a.nextSlot("red"));
     a.markPlaced("red");
   }
-  EXPECT_TRUE(slots[0].isApprox(Eigen::Vector2d(0.15, -0.45)));
+  const Eigen::Vector2d c(0.15, -0.45);
+  // The first two objects of a colour go to opposite corners, far enough apart for the
+  // largest catalogue footprints (box half-diagonal 42 mm + cylinder radius 25 mm).
+  EXPECT_GT((slots[0] - slots[1]).norm(), 0.042 + 0.025 + 0.015);
   for (size_t i = 0; i < slots.size(); ++i) {
-    EXPECT_LE((slots[i] - Eigen::Vector2d(0.15, -0.45)).cwiseAbs().maxCoeff(), 0.035 + 1e-12);
+    EXPECT_NEAR((slots[i] - c).cwiseAbs().maxCoeff(), 0.03, 1e-12);
     for (size_t j = i + 1; j < slots.size(); ++j) {
-      EXPECT_GT((slots[i] - slots[j]).norm(), 0.03);
+      EXPECT_GT((slots[i] - slots[j]).norm(), 0.05);
     }
   }
-  EXPECT_EQ(a.placedCount("red"), 5);
+  EXPECT_TRUE(a.nextSlot("red")->isApprox(slots[0]));   // cyclic
+  EXPECT_EQ(a.placedCount("red"), 4);
   EXPECT_EQ(a.placedCount("blue"), 0);   // counts are per colour
   a.reset();
   EXPECT_EQ(a.placedCount("red"), 0);

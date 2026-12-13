@@ -493,24 +493,34 @@ double MoveItTaskInterface::closeGripper()
 
 bool MoveItTaskInterface::simAttach(bool attach)
 {
-  if (!attach_client_->wait_for_service(2s)) {
-    RCLCPP_ERROR(node_->get_logger(), "sim attach service unavailable");
-    return false;
+  const char * what = attach ? "attach" : "detach";
+  // A detach must not be lost: an object left welded to the hand ruins every later pick.
+  const int tries = attach ? 1 : 3;
+  for (int i = 0; i < tries; ++i) {
+    if (!attach_client_->wait_for_service(2s)) {
+      RCLCPP_ERROR(node_->get_logger(), "sim %s: service unavailable (try %d/%d)", what,
+        i + 1, tries);
+      continue;
+    }
+    auto req = std::make_shared<pnp_interfaces::srv::SimAttach::Request>();
+    req->attach = attach;
+    const Eigen::Vector3d tcp = currentTcpPose().translation();
+    req->tcp.x = tcp.x();
+    req->tcp.y = tcp.y();
+    req->tcp.z = tcp.z();
+    auto fut = attach_client_->async_send_request(req);
+    if (!waitFor(fut, 5.0)) {
+      attach_client_->remove_pending_request(fut);
+      RCLCPP_ERROR(node_->get_logger(), "sim %s: no answer within 5 s (try %d/%d)", what,
+        i + 1, tries);
+      continue;
+    }
+    const auto res = fut.get();
+    RCLCPP_INFO(node_->get_logger(), "sim %s: %s (%s)", what, res->model.c_str(),
+      res->message.c_str());
+    return res->success;
   }
-  auto req = std::make_shared<pnp_interfaces::srv::SimAttach::Request>();
-  req->attach = attach;
-  const Eigen::Vector3d tcp = currentTcpPose().translation();
-  req->tcp.x = tcp.x();
-  req->tcp.y = tcp.y();
-  req->tcp.z = tcp.z();
-  auto fut = attach_client_->async_send_request(req);
-  if (!waitFor(fut, 5.0)) {
-    return false;
-  }
-  const auto res = fut.get();
-  RCLCPP_INFO(node_->get_logger(), "sim %s: %s (%s)", attach ? "attach" : "detach",
-    res->model.c_str(), res->message.c_str());
-  return res->success;
+  return false;
 }
 
 }  // namespace pnp_task

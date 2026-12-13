@@ -14,13 +14,13 @@ namespace pnp_task
 class BinAssigner
 {
 public:
-  explicit BinAssigner(std::vector<Bin> bins = {}, double slot_offset = 0.035);
+  explicit BinAssigner(std::vector<Bin> bins = {}, double slot_offset = 0.03);
 
   /// Bin for a colour class, if one exists.
   std::optional<Bin> binFor(const std::string & color) const;
 
-  /// x-y position for the next object of this colour: the bin centre for the first
-  /// object, then the four quadrant slots, then the centre again (cyclic).
+  /// x-y position for the next object of this colour: one of the four corner slots
+  /// (offset by slot_offset along x and y), opposite corners first, cyclic.
   std::optional<Eigen::Vector2d> nextSlot(const std::string & color) const;
 
   /// Record a completed place in the colour's bin.

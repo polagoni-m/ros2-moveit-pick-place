@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <vector>
 
 namespace pnp_task
 {
@@ -330,15 +331,31 @@ public:
     if (!bin || !slot) {
       return fail("plan_place");
     }
-    // Keep the wrist rotation relative to the radial direction that the grasp used.
+    // Hand yaw at the slot: the fingers close along (hand yaw + 90 deg). Closing them
+    // perpendicular to the slot's diagonal (yaw = direction of the slot offset) keeps the
+    // open fingers away from the bin wall and from the object in the opposite corner; the
+    // held object turns with the hand, so any yaw is valid. Of the two equivalent wrist
+    // rotations, try the one closer to the grasp's wrist rotation first, then fall back to
+    // the radial-based yaws used before.
     const double rel = wrapPi(st_->grasp.hand_yaw - preferredHandYaw(st_->target.position));
     const double radial = std::atan2(slot->y(), slot->x());
+    const Eigen::Vector2d d = *slot - bin->center;
+    std::vector<double> yaws;
+    if (d.norm() > 1e-6) {
+      const double diag = std::atan2(d.y(), d.x());
+      const double near = std::abs(wrapPi(diag - (radial + rel))) <= M_PI / 2.0 ? diag :
+        diag + M_PI;
+      yaws = {near, near + M_PI};
+    }
     for (double extra : {0.0, M_PI / 2.0, -M_PI / 2.0}) {
+      yaws.push_back(radial + rel + extra);
+    }
+    for (double y : yaws) {
       BT::NodeStatus s;
       if (checkTimeout(&s)) {
         return s;
       }
-      const double yaw = wrapPi(radial + rel + extra);
+      const double yaw = wrapPi(y);
       const auto place = BinAssigner::placePose(*bin, *slot,
           st_->grasp.tcp_pose.translation().z(), st_->target.bottom(), yaw);
       Eigen::Isometry3d pre = place;
@@ -378,13 +395,18 @@ public:
   {
     // Open just enough to let go (see releaseOpening), not the full stroke.
     const bool opened = iface_->openGripper(releaseOpening(*st_));
+    bool released = true;
     if (st_->sim_attached) {
-      iface_->simAttach(false);
-      st_->sim_attached = false;
+      // Only forget the weld once Gazebo confirmed it; RecoverAttempt retries otherwise.
+      released = iface_->simAttach(false);
+      st_->sim_attached = !released;
     }
     if (st_->scene_attached) {
       iface_->detachInScene(st_->target.id, true);
       st_->scene_attached = false;
+    }
+    if (!released) {
+      return fail("release");
     }
     return opened ? BT::NodeStatus::SUCCESS : fail("gripper");
   }
@@ -429,6 +451,8 @@ public:
     }
     iface_->openGripper(releaseOpening(*st_));
     if (st_->sim_attached) {
+      // false here leaves the object welded; the evaluator then sees it 'held' and
+      // treats the scene as an infrastructure fault.
       iface_->simAttach(false);
       st_->sim_attached = false;
     }

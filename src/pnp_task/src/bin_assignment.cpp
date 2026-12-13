@@ -25,9 +25,12 @@ std::optional<Eigen::Vector2d> BinAssigner::nextSlot(const std::string & color) 
   if (!bin) {
     return std::nullopt;
   }
-  static const Eigen::Vector2d kSlots[5] = {
-    {0.0, 0.0}, {1.0, 1.0}, {-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}};
-  const int k = placedCount(color) % 5;
+  // Opposite corners first: two objects in one bin end up ~8.5 cm apart (centre + corner
+  // let a box land on the cylinder already standing in the centre). Objects already in a
+  // bin are not in the planning scene, so the slots themselves must keep them apart.
+  static const Eigen::Vector2d kSlots[4] = {
+    {-1.0, -1.0}, {1.0, 1.0}, {1.0, -1.0}, {-1.0, 1.0}};
+  const int k = placedCount(color) % 4;
   return bin->center + slot_offset_ * kSlots[k];
 }
 

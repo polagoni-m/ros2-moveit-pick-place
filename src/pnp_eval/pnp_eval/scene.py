@@ -135,6 +135,7 @@ FAILURE_CATEGORY = {
     'grasp_width': 'grasp',
     'attach': 'grasp',
     'gripper': 'grasp',
+    'release': 'other',
     'timeout': 'timeout',
 }
 

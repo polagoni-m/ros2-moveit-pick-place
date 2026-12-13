@@ -48,6 +48,8 @@ public:
   int lift_cartesian_failures{0};      // fail this many Cartesian lifts while holding
   int empty_retreat_failures{0};       // fail this many upward moves with an empty hand
   std::vector<double> openings;        // every openGripper() width
+  int detach_failures{0};              // fail this many sim detach requests
+  int detach_calls{0};
   std::vector<std::string> log;
   double clock{0.0};
   std::string held;
@@ -136,7 +138,17 @@ public:
   }
   void attachInScene(const Detection & t) override {held = t.id;}
   void detachInScene(const std::string &, bool) override {}
-  bool simAttach(bool) override {return true;}
+  bool simAttach(bool attach) override
+  {
+    if (attach) {return true;}
+    ++detach_calls;
+    if (detach_failures > 0) {
+      --detach_failures;
+      log.push_back("detach_failed");
+      return false;
+    }
+    return true;
+  }
   double now() override {return clock;}
 
   Eigen::Isometry3d tcp{Eigen::Isometry3d::Identity()};
@@ -300,4 +312,18 @@ TEST_F(Fixture, ReleaseOpensOnlySlightlyWiderThanTheObject)
   EXPECT_LT(approach, 0.08);
   EXPECT_LT(release, approach);
   EXPECT_NEAR(release, 0.045 + GraspParams{}.release_clearance, 1e-9);
+}
+
+TEST_F(Fixture, LostSimDetachFailsTheAttemptAndIsRetriedByRecovery)
+{
+  // If Gazebo never confirms the release, the object may still be welded to the hand:
+  // the attempt must not be reported as a success, and recovery must try the detach again.
+  mock.table = {det("red_0", "red", 0.45, 0.10)};
+  state.config.use_sim_attach = true;
+  mock.detach_failures = 1;
+  run();
+  ASSERT_GE(state.attempts.size(), 1u);
+  EXPECT_FALSE(state.attempts[0].success);
+  EXPECT_EQ(state.attempts[0].failure_stage, "release");
+  EXPECT_EQ(mock.detach_calls, 2);   // ReleaseObject + RecoverAttempt
 }
