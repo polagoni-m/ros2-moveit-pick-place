@@ -1,0 +1,9 @@
+[
+  {
+    "condition": "perception",
+    "seed": 29,
+    "stack_fault": true,
+    "fault_reason": "ros_gz parameter_bridge segfaulted mid-scene (exit -11); camera frames stopped, so the remaining objects were never detected",
+    "evidence": "results/diagnostics/run3_seed29_bridge_crash.txt"
+  }
+]

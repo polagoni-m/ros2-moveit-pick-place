@@ -1,0 +1,65 @@
+NOTE (added after the final run): this diagnosis was made during the earlier evaluation runs,
+which used the original bin-slot layout (centre slot first, then 3.5 cm diagonally). Those runs
+are not in results/raw. "results/attempts.csv" below refers to them. In the final run (run 3,
+corner slots, fingers closing across the bin diagonal), the friction condition has no
+`place_lower` failures. The fingers are still uncoupled, so the drift explained here should
+still occur (it was not re-measured on run 3). With the new slots it no longer brought a finger
+into a bin wall.
+
+Why do friction-only grasps fail at `place_lower`?
+===================================================
+
+Observed in the evaluation (results/attempts.csv): in the `friction` condition (no fixed-joint
+grasp assist), some attempts fail at `place_lower`. That is the 13 cm Cartesian descent into
+the bin. task_node logs "cartesian path fraction 0.92..". The hand then opens about 1 cm above
+the place pose, and in every recorded case the object still lands in the correct bin, so the
+object is counted as sorted on its second attempt. The perception and oracle conditions never
+fail there.
+
+1) Reproduction: seed 0, friction stack (pick_place.launch.py sim_attach:=false),
+   scripts/diagnose_cartesian_failure.py running alongside. Output, verbatim:
+
+[INFO] [1797153769.346488563] [pnp_diag]: TRIGGER: cartesian path fraction 0.923077
+snapshot 0.11 s before trigger
+joints [('panda_joint1', -1.1471), ('panda_joint2', -0.0303), ('panda_joint3', 0.0), ('panda_joint4', -2.5394), ('panda_joint5', -0.0001), ('panda_joint6', 2.5092), ('panda_joint7', 1.2421), ('panda_finger_joint1', 0.0051), ('panda_finger_joint2', 0.04)]
+attached obj_red_0 panda_hand array('d', [0.07261070149400646, 0.049917972706345855, 0.04200076155833193]) geometry_msgs.msg.Point(x=-1.4392311786792789e-09, y=-4.013712112671541e-09, z=0.10240038148066338)
+world bin_blue [0.0, 0.0, 0.0]
+world bin_green [0.0, 0.0, 0.0]
+world bin_red [0.0, 0.0, 0.0]
+world obj_blue_0 [0.584, 0.104, 0.022]
+world table [0.25, 0.0, -0.023]
+tcp geometry_msgs.msg.Point(x=0.18683316705052044, y=-0.4142422046002846, z=0.17997873799775344)
+replayed fraction 0.9259259259259259 error 1
+last reachable tcp z 0.0596 (target 0.0500)
+dz 0.003: valid=False [('bin_red', 'panda_rightfinger', 0.0024)]
+dz 0.006: valid=False [('bin_red', 'panda_rightfinger', 0.0054)]
+dz 0.01: valid=False [('bin_red', 'panda_rightfinger', 0.0071)]
+
+   The snapshot shows the two finger joints at 0.0051 m and 0.0400 m (the joint limit). Their
+   sum, about 45 mm, is the object width, so CheckGrasp (which compares the total opening with
+   the detected width) passes. However, the object sits about 17 mm off the hand centre. The
+   fully open right finger then collides with the red bin wall when the hand descends into an
+   off-centre slot. The first object in each bin goes to the centre slot and never hits this.
+
+2) Finger symmetry over 150 s of each live evaluation stack while objects are held
+   (scripts/probe_finger_symmetry.py 150, run at the same time on both stacks):
+
+   perception (fixed-joint assist, ROS_DOMAIN_ID 61):
+     holding samples 8622: |f1-f2| median 0.0 mm, max 40.0 mm, > 10 mm: 1770
+   friction (no assist, ROS_DOMAIN_ID 63):
+     holding samples 8200: |f1-f2| median 30.0 mm, max 36.1 mm, > 10 mm: 5912
+
+   ("Holding" = total opening < 70 mm. This also includes the closing transients and the brief
+   moments after an empty close, which explains the non-zero tail in the assist condition.)
+
+Explanation: gz-sim does not enforce URDF mimic joints, so the two prismatic fingers are separate
+joints in one joint_trajectory_controller. gz_ros2_control's position interface drives each joint
+towards its own target, with nothing coupling the two. Both fingers are commanded slightly past
+the object surface. With the object free (friction only), one finger pushes it sideways until
+the other finger reaches its 40 mm joint limit. With the fixed-joint assist, the object is pinned
+to the hand at the moment of grasping, so the fingers stay symmetric.
+
+Fix (not applied in this evaluation): couple the fingers. Either use a URDF mimic joint, which
+gz_ros2_control supports through its mimic-joint handling, together with a single-DOF
+parallel_gripper_action_controller, or stop squeezing once contact is detected and hold the
+measured positions.

@@ -1,0 +1,29 @@
+launch_testing integration test: src/pnp_task/test/test_pick_place_launch.py
+Run locally on 2026-12-13 08:17 EST from a clean 'git archive' of commit 464055a
+on WSL2 Ubuntu 24.04 with ROS 2 Jazzy and a server-only Gazebo Harmonic using CPU (llvmpipe) rendering,
+while the three evaluation stacks were running in parallel (host load average 33.78 25.08 14.73).
+
+Commands:
+  colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release -DPNP_INTEGRATION_TESTS=ON
+  colcon test --packages-select pnp_task --ctest-args -L integration && colcon test-result --verbose
+
+== colcon test-result ==
+Summary: 3 tests, 0 errors, 0 failures, 0 skipped
+elapsed 65 s
+
+== xunit ==
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites name="pnp_task.test_pick_place_launch" tests="2" failures="0" errors="0" time="55.645"><testsuite name="pnp_task.test_pick_place_launch.launch_tests" tests="2" failures="0" errors="0" skipped="0" time="55.645"><testcase classname="pnp_task.TestOnePick" name="test_one_perception_driven_pick_and_place" time="54.629" /><testcase classname="pnp_task.TestCleanup" name="test_no_orphaned_gz_server" time="1.017" /></testsuite></testsuites>
+
+== key log lines ==
+4: [task_node-13] [INFO] [1797167843.045752360] [pnp_task]: run finished: SUCCESS, 1/1 attempts succeeded, 19.6 s
+4: ok
+4: Ran 1 test in 50.186s
+4: OK
+4: test_no_orphaned_gz_server (pnp_task.TestCleanup.test_no_orphaned_gz_server)
+4: Ran 1 test in 1.017s
+4: OK
+1/1 Test #4: test_pick_place_integration ......   Passed   59.12 sec
+100% tests passed, 0 tests failed out of 1
+
+Note: 'process has died [gazebo-1 ... exit code -15]' at shutdown is launch_testing sending SIGTERM to gz sim; it is not a failure.

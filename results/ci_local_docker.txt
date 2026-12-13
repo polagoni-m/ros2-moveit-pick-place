@@ -1,0 +1,19 @@
+CI-equivalent run in a clean ros:jazzy container (docker/Dockerfile), 2026-12-13 05:45 EST
+Source: 'git archive' of commit 325698e. Same steps as .github/workflows/ci.yml: rosdep install, colcon build
+(Release, +integration test target), ament_flake8 / ament_xmllint, colcon test (unit tests only).
+
+  DOCKER_BUILDKIT=0 docker build --build-arg BUILD_JOBS=1 -f docker/Dockerfile -t pnp-moveit-ci:local .
+  -> build ok in 1253 s (single build job, shared host)
+  docker run --rm pnp-moveit-ci:local unit
+  -> Summary: 81 tests, 0 errors, 0 failures, 0 skipped
+  ament_flake8 (CI paths): 18 files checked, No problems found
+  ament_xmllint (CI paths): No problems found
+
+The GitHub Actions workflow itself has not been run: the repository has not been pushed yet.
+
+Later commits (up to the evaluated code, 464055a) changed source and tests only: no
+package.xml, CMakeLists.txt, setup.py, docker/ or .github/ file changed since 325698e
+(`git diff --stat 325698e 464055a -- '*package.xml' '*CMakeLists.txt' docker .github '*setup.py'`
+is empty). The container build was not repeated, to stay within the disk budget. On that code,
+the same unit suite (82 tests, one added) and the same ament_flake8 / ament_xmllint checks pass
+in the native ROS 2 Jazzy workspace.

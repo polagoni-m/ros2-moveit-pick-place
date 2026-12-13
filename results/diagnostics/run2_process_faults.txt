@@ -1,0 +1,63 @@
+Second full evaluation run (discarded): crashed and hung helper processes
+==========================================================================
+
+Run 2 (commits 1e97544..325698e, 3 x 50 scenes) completed, but its data is NOT used in
+results/. Infrastructure faults corrupted it, and the fixes change behaviour, so every seed of
+every condition was re-run on the fixed code. Run-2 tallies (`analyze` on the archived run-2
+data):
+  perception:  81/200 objects sorted  (all 4/4 up to seed 19, then 0/4 from seed 21 on)
+  oracle:     198/200
+  friction:   199/200
+Root causes, in order of impact:
+
+1) Lost Gazebo detach -> object welded to the hand for the rest of the run (perception)
+   Seed 20, perception stack (perception_stack_1.log):
+     [task_node-13] [INFO] [1797158643.200219202] [pnp_task]: sim attach: obj_green_cyl (attached at 15.0 mm from the TCP axis)
+     (no 'sim detach' line follows: the detach request to sim_attach_node got no answer
+     within 5 s, and task_node ignored that silently.)
+   From then on the green cylinder stayed welded ('held' in every later outcome). Every grasp
+   closed on a hand that already carried it: 236 'grasp_empty' attempts in seeds 20-49.
+   Scenes with an object still held at the end: 30/50 (seeds 20-49).
+
+2) Detector process crash (friction, twice): race between subscription destruction and the
+   multi-threaded executor
+     [detector_node-11] rclpy._rclpy_pybind11.InvalidHandle: cannot use Destroyable because destruction was requested
+     --
+     [detector_node-9] rclpy._rclpy_pybind11.InvalidHandle: cannot use Destroyable because destruction was requested
+   detector_node created its camera subscriptions per request and destroyed them afterwards,
+   while a 4-thread MultiThreadedExecutor could be building a wait set that contained them in
+   another thread. The node died with exit code 1. The scene in progress lost its remaining
+   objects ("detect service unavailable"), and the next scene was flagged as a wedged stack.
+
+3) Detector stopped answering without a crash (oracle, seed 30)
+     [task_node-13] [ERROR] [1797159495.977659715] [pnp_task]: detect service timed out
+     [task_node-13] [ERROR] [1797159511.077638790] [pnp_task]: detect service timed out
+     [task_node-13] [ERROR] [1797159530.416855714] [pnp_task]: detect service timed out
+   No traceback and no log output. The service, on a ReentrantCallbackGroup in a
+   MultiThreadedExecutor, never replied again. The same symptom, a Python service on a
+   multi-threaded executor that stopped replying, is behind (1). The exact hang inside rclpy
+   was not isolated; the fix removes the pattern instead.
+
+4) Shutdown noise (not a fault): after SIGINT, nodes spinning in an executor raised
+   "RCLError: failed to initialize wait set: the given context is not valid".
+
+Fixes (all in the re-run):
+  * detector_node: single-threaded executor; the camera subscriptions live on a private helper
+    node whose executor only the service thread spins, so creation, spinning and destruction
+    happen in one thread; only /tf_static is subscribed instead of a full TF listener.
+  * sim_attach_node: single-threaded executor (its service never waits on another callback).
+  * Both: SIGINT-time RCLError is treated as a normal exit.
+  * task_node: a sim detach is retried up to 3 times and logged; ReleaseObject fails with stage
+    'release' if Gazebo never confirms, and RecoverAttempt tries again (unit test
+    LostSimDetachFailsTheAttemptAndIsRetriedByRecovery).
+  * run_eval: after every scene, health checks (detector answers a ground-truth request; no
+    object left welded to the hand; the task attempted something if objects remained). A failed
+    check marks the scene stack_fault=true. The scene is KEPT in all rates (unsorted objects
+    get the cause 'stack fault'), and the stack is restarted before the next seed. Runs 1 and 2
+    dropped such seeds; the re-run never does.
+  * Bin slots: the re-check of perception seed 0 after these fixes sorted 3/4. The red box was
+    placed 3.5 cm diagonally from the red cylinder in the centre slot, landed on it and tumbled
+    over the wall (Gazebo pose trace: shoved 2 cm sideways at z = 0.10 m, then a 5 cm drop).
+    Objects already in a bin are not in the planning scene, so slots are now opposite corners
+    (3 cm per axis, ~8.5 cm apart). The place yaw makes the fingers close perpendicular to the
+    bin diagonal, away from the wall and the neighbour.

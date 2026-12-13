@@ -1,0 +1,51 @@
+Perception seed 29 (run 3): ROS-Gazebo bridge crash during the scene
+====================================================================
+
+Recorded outcome (results/raw/perception.jsonl, seed 29): 1/4 objects in the correct bin, 1
+attempt, task message "SUCCESS". The other three objects were never attempted.
+
+What happened (log/eval/perception_stack_1.log, not committed; excerpt verbatim, cut at 200
+characters per line):
+
+[gazebo-1] [INFO] [1797170336.585770948] [panda_arm_controller]: Received new action goal
+[gazebo-1] [INFO] [1797170336.585881731] [panda_arm_controller]: Accepted new action goal
+[gazebo-1] [INFO] [1797170342.347279123] [panda_arm_controller]: Goal reached, success!
+[task_node-13] [INFO] [1797170342.393725866] [moveit_3358764459.moveit.ros.move_group_interface]: Execute request success!
+[ERROR] [parameter_bridge-4]: process has died [pid 221881, exit code -11, cmd '/opt/ros/jazzy/lib/ros_gz_bridge/parameter_bridge --ros-args --params-file /tmp/launch_params_wn_g0e35'].
+[task_node-13] [WARN] [1797170348.431507160] [pnp_task]: detection failed: no RGB-D frame received after the request
+[task_node-13] [WARN] [1797170354.486417100] [pnp_task]: detection failed: no RGB-D frame received after the request
+[task_node-13] [WARN] [1797170360.561425703] [pnp_task]: detection failed: no RGB-D frame received after the request
+[task_node-13] [INFO] [1797170360.561735925] [pnp_task]: run finished: SUCCESS, 1/1 attempts succeeded, 17.4 s
+[static_transform_publisher-5] [INFO] [1797170372.643790628] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+
+and in the evaluator's output (run_eval, the next seed):
+
+[perception] seed 29: 1/4 in correct bin, 1 attempts, 46s wall
+    raise RuntimeError(f'set_pose failed for {name}')
+RuntimeError: set_pose failed for obj_blue_cube
+restarting stack (30/50 seeds done)
+
+1. After the first object was placed, ros_gz_bridge's parameter_bridge died with SIGSEGV
+   (exit code -11). That process carries the camera images, the ground-truth poses and the
+   /world/pnp/set_pose service between Gazebo and ROS. No other run-3 scene shows this crash.
+   It was not investigated further. It is the upstream bridge binary, not project code.
+2. task_node's detection requests then failed three times ("no RGB-D frame received after the
+   request"). The task treats repeated detection failure as "nothing left to pick" and ends
+   the run with SUCCESS. That is a reporting weakness of the task (it should end with a
+   distinct status), listed under the limitations.
+3. The evaluator's health check at that commit (464055a) probed the detector with a
+   ground-truth request, which does not need camera frames. So the scene was not flagged and
+   was recorded as 3 x 'not attempted'. The next scene's set_pose call then failed (bridge
+   gone), run_eval raised, and scripts/run_eval.sh restarted the stack. Seed 29 stayed
+   recorded and seed 30 was run on the fresh stack.
+
+How it is counted: the scene is kept in every rate exactly as recorded (1/4 sorted). Only the
+*cause label* of the three unsorted objects changes, from 'not attempted' to 'stack fault'. This
+is done through results/raw/annotations.json, which analyze applies and lists in
+metrics.md. The raw jsonl is unchanged.
+
+Fix applied after the evaluation (reporting only; the task, perception and planning code are
+unchanged): in perception mode the per-scene health check now makes a real camera detection
+request and requires it to succeed, and a failed scene setup is reported as a stack fault
+before the restart (src/pnp_eval/pnp_eval/run_eval.py). With that check, seed 29 would have
+been flagged as a stack fault automatically, which is exactly what the annotation records.

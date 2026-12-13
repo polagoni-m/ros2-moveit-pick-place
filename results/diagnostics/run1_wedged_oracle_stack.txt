@@ -1,0 +1,48 @@
+First full evaluation run (aborted): the oracle stack got wedged
+==================================================================
+
+The first attempt at the 3 x 50-scene evaluation used commit 2ecdfec. It was stopped after
+91 scenes and is NOT part of results/. A second full run followed on the fixed code, and it
+was discarded as well (see run2_process_faults.txt). The numbers in results/ come from the
+third run. This file records what happened in the first.
+
+Scenes completed per condition when it was stopped (lines in results/raw/*.jsonl of that run):
+  perception: 20
+  oracle: 50
+  friction: 21
+
+Oracle eval log, seeds 19-23:
+  [oracle] seed 19: 4/4 in correct bin, 4 attempts, 86s wall
+  [oracle] seed 20: 4/4 in correct bin, 4 attempts, 84s wall
+  [oracle] seed 21: 0/4 in correct bin, 0 attempts, 5s wall
+  [oracle] seed 22: 0/4 in correct bin, 0 attempts, 5s wall
+  [oracle] seed 23: 0/4 in correct bin, 0 attempts, 5s wall
+
+Oracle stack log at the end of seed 20 (last placement, red box into the second slot of the red bin):
+  [task_node-13] [WARN] [1797154657.653360072] [pnp_task]: cartesian path fraction 0.000000
+  [move_group-10] [ERROR] [1797154657.663419080] [move_group]: PlanningRequestAdapter 'CheckStartStateCollision' failed, because '1 contact(s) detected : bin_red - panda_rightfinger, '. Aborting planning pipeline
+
+Later scenes: every request is rejected the same way, e.g.
+  [move_group-10] [ERROR] [1797154811.539673831] [move_group]: PlanningRequestAdapter 'CheckStartStateCollision' failed, because '1 contact(s) detected : bin_red - panda_rightfinger, '. Aborting planning pipeline
+  (total CheckStartStateCollision rejections in that log: 90)
+
+What happened: ReleaseObject opened the hand to the full 80 mm stroke. At an off-centre slot
+the opened finger touches the bin wall in the planning scene. The retreat's Cartesian path then
+fails at fraction 0, and every later plan is rejected by CheckStartStateCollision: the start
+state is in collision. Seeds 21-49 returned within 5 s with no attempt made, and the evaluator
+recorded them as 0/4 instead of noticing that the stack was broken.
+
+Fixes (re-run uses them):
+  * ReleaseObject / RecoverAttempt open to the object width + 12 mm instead of the full stroke
+    (releaseOpening() in src/pnp_task/src/bt_nodes.cpp).
+  * The post-release retreat and RecoverAttempt fall back to TaskInterface::escapeUp(): a
+    vertical Cartesian move with collision checking disabled, i.e. back out along the line the
+    hand came down on. Every use is counted (PickAttempt.escapes) and reported in metrics.md.
+  * run_eval treats "no attempt made while objects are still on the table" as a wedged stack
+    and restarts it. (In run 2 such seeds were dropped and re-run. That was replaced after run
+    2: faulted scenes are now recorded with stack_fault=true and kept in every rate; see
+    run2_process_faults.txt.)
+  * Unit tests: BlockedRetreatAfterReleaseEscapesStraightUp and
+    ReleaseOpensOnlySlightlyWiderThanTheObject in test_bt_transitions.cpp.
+
+Check after the fix, oracle seed 20 on its own: 4/4 in the correct bin, no escape needed.

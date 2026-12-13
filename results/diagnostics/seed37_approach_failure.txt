@@ -1,0 +1,45 @@
+Why does seed 37 fail to pick the red box in every condition?
+==============================================================
+
+Observed in the run-3 evaluation (results/attempts.csv): in seed 37, obj_red_box fails twice
+at `approach` in perception, oracle and friction alike. That is the 10 cm vertical Cartesian
+descent from the pre-grasp pose. task_node logs "cartesian path fraction 0.952381" / "0.950000".
+The ground-truth oracle fails the same way, so perception is not the cause.
+
+Layout (Gazebo ground truth): red box (0.504, 0.052, yaw -0.822), green cylinder (0.582, 0.134),
+red cylinder (0.448, -0.049), blue cube (0.544, -0.163).
+
+Reproduction: oracle stack, `run_eval --mode oracle --seeds 37:38`, with
+`scripts/diagnose_cartesian_failure.py 0.10` running alongside. Output, verbatim:
+
+[INFO] [1797172580.662447765] [pnp_diag]: TRIGGER: cartesian path fraction 0.952381
+snapshot 0.12 s before trigger
+joints [('panda_joint1', 0.1037), ('panda_joint2', 0.2168), ('panda_joint3', 0.0), ('panda_joint4', -2.3791), ('panda_joint5', -0.0001), ('panda_joint6', 2.596), ('panda_joint7', 1.7109), ('panda_finger_joint1', 0.0364), ('panda_finger_joint2', 0.0364)]
+world bin_blue [0.0, 0.0, 0.0]
+world bin_green [0.0, 0.0, 0.0]
+world bin_red [0.0, 0.0, 0.0]
+world obj_green_0 [0.582, 0.134, 0.035]
+world obj_red_0 [0.504, 0.052, 0.025]
+world table [0.25, 0.0, -0.023]
+tcp geometry_msgs.msg.Point(x=0.5036416141788955, y=0.05241114577095106, z=0.1280378348834434)
+replayed fraction 0.9523809523809523 error 1
+last reachable tcp z 0.0328 (target 0.0280)
+dz 0.003: valid=False [('panda_hand', 'obj_green_0', 0.0013)]
+dz 0.006: valid=False [('panda_hand', 'obj_green_0', 0.0021)]
+dz 0.01: valid=False [('panda_hand', 'obj_green_0', 0.0007)]
+
+(In this reproduction the scene ended at 3/4 in the correct bin, the same as the evaluation.)
+
+Explanation: the descent stops about 5 mm (one 5 mm step) above the grasp pose, because the
+*palm* (panda_hand, the wide body above the fingers) would touch the top of the taller green
+cylinder next to the box. The grasp planner (grasp_planner.cpp, fingersClear) rejects only
+candidates whose *finger* footprints overlap a neighbour. It does not model the hand body,
+which is about 20 cm long along the closing axis. The first-ranked candidate therefore passes
+the filter, its pre-grasp is reachable, and only the final Cartesian descent detects the
+contact. MoveToPregrasp falls through to the second candidate only when the *pre-grasp*
+cannot be planned. A failed approach goes back through RecoverAttempt and replans the same
+first-ranked candidate, so both attempts fail identically.
+
+Fix (not applied in this evaluation): add the palm footprint to the clearance filter, using
+the hand height above the TCP against each neighbour's top, and/or move on to the next
+candidate when the approach fails rather than only when the pre-grasp fails.
