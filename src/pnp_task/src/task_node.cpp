@@ -133,6 +133,9 @@ private:
     try {
       status = runTree(xml_, iface_.get(), &state);
       res.message = BT::toStr(status);
+      if (!state.abort_reason.empty()) {
+        res.message += ": " + state.abort_reason;
+      }
     } catch (const std::exception & e) {
       res.message = std::string("behaviour tree exception: ") + e.what();
       RCLCPP_ERROR(node_->get_logger(), "%s", res.message.c_str());
@@ -145,8 +148,13 @@ private:
     }
     int ok = 0;
     for (const auto & a : state.attempts) {ok += a.success ? 1 : 0;}
-    RCLCPP_INFO(node_->get_logger(), "run finished: %s, %d/%zu attempts succeeded, %.1f s",
-      res.message.c_str(), ok, state.attempts.size(), res.total_time_s);
+    if (res.success) {
+      RCLCPP_INFO(node_->get_logger(), "run finished: %s, %d/%zu attempts succeeded, %.1f s",
+        res.message.c_str(), ok, state.attempts.size(), res.total_time_s);
+    } else {
+      RCLCPP_ERROR(node_->get_logger(), "run failed: %s, %d/%zu attempts succeeded, %.1f s",
+        res.message.c_str(), ok, state.attempts.size(), res.total_time_s);
+    }
   }
 
   rclcpp::Node::SharedPtr node_;

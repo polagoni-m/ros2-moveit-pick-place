@@ -9,6 +9,9 @@
   nothing pickable (or the attempt budget is used up). A failed PickAndPlace falls back
   to RecoverAttempt, which closes the attempt record and makes the robot safe, and the
   loop continues with a fresh detection.
+
+  The loop also ends when DetectObjects fails three times in a row. DetectionHealthy then
+  turns that into a FAILURE of the whole run, so it cannot be mistaken for "table cleared".
 -->
 <root BTCPP_format="4" main_tree_to_execute="SortObjects">
   <BehaviorTree ID="SortObjects">
@@ -32,6 +35,7 @@
           </Sequence>
         </KeepRunningUntilFailure>
       </Inverter>
+      <DetectionHealthy/>
     </Sequence>
   </BehaviorTree>
 

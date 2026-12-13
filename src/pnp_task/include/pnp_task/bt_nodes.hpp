@@ -66,6 +66,8 @@ struct TaskState
   double last_detect_start{0.0};
   double last_detect_start_wall{0.0};
   double last_perception_time{0.0};
+  int detect_failures_in_row{0};   // consecutive failed DetectObjects ticks
+  std::string abort_reason;        // why the run ended with FAILURE (empty on SUCCESS)
   Detection target;
   std::vector<GraspCandidate> grasps;
   GraspCandidate grasp;
@@ -81,6 +83,8 @@ struct TaskState
   {
     bins.reset();
     detections.clear();
+    detect_failures_in_row = 0;
+    abort_reason.clear();
     grasps.clear();
     in_attempt = scene_attached = sim_attached = false;
     current = AttemptRecord{};

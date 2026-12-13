@@ -45,6 +45,8 @@ public:
   std::deque<bool> pregrasp_results;   // scripted planner outcomes (default success)
   std::deque<double> grasp_widths;     // scripted closed widths (default: object width)
   bool detect_fails{false};
+  int detect_ok_calls{-1};             // >= 0: detection fails after this many successes
+  int detect_fail_first{0};            // the first N detection requests fail
   int lift_cartesian_failures{0};      // fail this many Cartesian lifts while holding
   int empty_retreat_failures{0};       // fail this many upward moves with an empty hand
   std::vector<double> openings;        // every openGripper() width
@@ -59,7 +61,12 @@ public:
   std::optional<std::vector<Detection>> detect(bool) override
   {
     log.push_back("detect");
-    if (detect_fails) {return std::nullopt;}
+    if (detect_fail_first > 0) {
+      --detect_fail_first;
+      return std::nullopt;
+    }
+    if (detect_fails || detect_ok_calls == 0) {return std::nullopt;}
+    if (detect_ok_calls > 0) {--detect_ok_calls;}
     return table;
   }
   void syncPlanningScene(const std::vector<Detection> &) override {log.push_back("scene");}
@@ -253,9 +260,35 @@ TEST_F(Fixture, DetectionServiceFailureEndsRunWithoutAttempts)
 {
   mock.table = {det("red_0", "red", 0.45, 0.10)};
   mock.detect_fails = true;
-  run();
+  EXPECT_EQ(run(), BT::NodeStatus::FAILURE);
   EXPECT_TRUE(state.attempts.empty());
   EXPECT_EQ(std::count(mock.log.begin(), mock.log.end(), "detect"), 3);  // RetryUntilSuccessful
+  EXPECT_EQ(state.abort_reason, "detection failed 3 times in a row");
+}
+
+TEST_F(Fixture, DetectionLostMidRunIsAFailureNotACompletedTask)
+{
+  // One object is sorted, then the camera dies: the remaining object is still on the
+  // table, so the run must end with FAILURE instead of "nothing left to pick".
+  mock.table = {det("red_0", "red", 0.45, 0.10), det("blue_0", "blue", 0.55, -0.10)};
+  mock.detect_ok_calls = 1;
+  EXPECT_EQ(run(), BT::NodeStatus::FAILURE);
+  ASSERT_EQ(state.attempts.size(), 1u);
+  EXPECT_TRUE(state.attempts[0].success);
+  EXPECT_EQ(mock.table.size(), 1u);
+  EXPECT_EQ(std::count(mock.log.begin(), mock.log.end(), "detect"), 4);
+  EXPECT_EQ(state.abort_reason, "detection failed 3 times in a row");
+}
+
+TEST_F(Fixture, TwoFailedDetectionsThenRecoveryStillSucceeds)
+{
+  mock.table = {det("red_0", "red", 0.45, 0.10)};
+  mock.detect_fail_first = 2;   // the third try inside RetryUntilSuccessful succeeds
+  EXPECT_EQ(run(), BT::NodeStatus::SUCCESS);
+  ASSERT_EQ(state.attempts.size(), 1u);
+  EXPECT_TRUE(state.attempts[0].success);
+  EXPECT_TRUE(state.abort_reason.empty());
+  EXPECT_EQ(state.detect_failures_in_row, 0);
 }
 
 TEST_F(Fixture, TimeoutIsRecorded)

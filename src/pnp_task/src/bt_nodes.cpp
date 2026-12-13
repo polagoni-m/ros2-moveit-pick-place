@@ -116,10 +116,30 @@ public:
     auto dets = iface_->detect(st_->config.use_ground_truth);
     st_->last_perception_time = wallNow() - st_->last_detect_start_wall;
     if (!dets) {
+      ++st_->detect_failures_in_row;
       return BT::NodeStatus::FAILURE;
     }
+    st_->detect_failures_in_row = 0;
     st_->detections = std::move(dets.value());
     return BT::NodeStatus::SUCCESS;
+  }
+};
+
+/// After the sorting loop: the loop ends either because SelectTarget found nothing (more)
+/// to pick, after a successful detection, or because DetectObjects kept failing. The
+/// second case must not be reported as a finished task: objects may still be on the table.
+class DetectionHealthy : public TaskNode
+{
+public:
+  using TaskNode::TaskNode;
+  BT::NodeStatus tick() override
+  {
+    if (st_->detect_failures_in_row == 0) {
+      return BT::NodeStatus::SUCCESS;
+    }
+    st_->abort_reason = "detection failed " + std::to_string(st_->detect_failures_in_row) +
+      " times in a row";
+    return BT::NodeStatus::FAILURE;
   }
 };
 
@@ -489,6 +509,7 @@ void registerNodes(BT::BehaviorTreeFactory & f, TaskInterface * i, TaskState * s
   reg<MoveToNamed>(f, "MoveToNamed", i, s);
   reg<OpenGripper>(f, "OpenGripper", i, s);
   reg<DetectObjects>(f, "DetectObjects", i, s);
+  reg<DetectionHealthy>(f, "DetectionHealthy", i, s);
   reg<SelectTarget>(f, "SelectTarget", i, s);
   reg<UpdatePlanningScene>(f, "UpdatePlanningScene", i, s);
   reg<ComputeGrasps>(f, "ComputeGrasps", i, s);

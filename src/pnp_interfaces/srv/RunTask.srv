@@ -2,7 +2,8 @@
 bool use_ground_truth   # oracle baseline: detections come from simulator poses
 int32 max_picks         # stop after this many pick attempts (0 = until the table is clear)
 ---
-bool success            # tree finished (does not mean every object was placed)
+bool success            # false if the run aborted (e.g. detection failed 3x in a row);
+                        # true does not mean every object was placed
 string message
 PickAttempt[] attempts
 float64 total_time_s
