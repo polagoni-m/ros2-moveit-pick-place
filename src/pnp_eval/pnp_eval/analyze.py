@@ -286,7 +286,7 @@ def plot(res, conds, out):
         r = res[c]
         lo, hi = r['sort_ci']
         ax.bar(i, 100 * r['sort_rate'], color=colors.get(c, '#555'), width=0.6)
-        err = [[100 * (r['sort_rate'] - lo)], [100 * (hi - r['sort_rate'])]]
+        err = [[max(0.0, 100 * (r['sort_rate'] - lo))], [max(0.0, 100 * (hi - r['sort_rate']))]]
         ax.errorbar(i, 100 * r['sort_rate'], yerr=err, color='k', capsize=4)
         ax.text(i, 100 * r['sort_rate'] + 2, f"{100 * r['sort_rate']:.1f} %", ha='center')
     ax.set_xticks(range(len(conds)), conds)
