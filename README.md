@@ -184,3 +184,7 @@ There are **84 unit test cases** (15 + 11 + 6 gtest, 13 + 33 + 6 pytest), all pa
 3. Clutter: touching objects need instance segmentation (depth discontinuities / region growing), and grasp scoring must handle partially visible objects.
 4. Move the pick and place stages to MoveIt Task Constructor so all stages are planned before execution, and compare it with the BT's stage-by-stage execution.
 5. Side grasps and a wrist camera for objects that can't be grasped from above.
+
+## Docs
+
+- [Design notes](docs/DESIGN_NOTES.md): pipeline, key equations, design choices and where each result comes from.
